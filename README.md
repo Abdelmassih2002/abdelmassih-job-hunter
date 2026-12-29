@@ -1,0 +1,34 @@
+# Abdelmassih Job Hunter
+
+Automated job scraper that checks LinkedIn, Wuzzuf, RemoteOK and Arbeitnow every 15 minutes (via GitHub Actions) and sends matching **Junior Fullstack / Frontend** roles to Telegram.
+
+## Files
+
+- `index.js` — the scraper (4 sources, keyword filter, Telegram alerts, dedup via `seen_jobs.json`)
+- `.github/workflows/check-jobs.yml` — GitHub Actions workflow, runs every 15 minutes
+- `seen_jobs.json` — dedup memory (auto-updated and committed by the workflow)
+
+## Local test (dry run)
+
+```bash
+npm install
+npm start
+```
+
+Without `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars it runs in **dry-run mode**: it fetches all four sources and prints what it *would* send, without posting to Telegram.
+
+## Setup on GitHub
+
+1. **Telegram bot**: message `@BotFather` → `/newbot` → copy the HTTP API token.
+2. **Chat ID**: send `hi` to your new bot, then open in a browser:
+   `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates`
+   and copy `"chat":{"id":123456789}` from the JSON.
+3. **Repo**: create a **private** GitHub repo and push these files to `main`.
+4. **Secrets**: repo → Settings → Secrets and variables → Actions → add:
+   - `TELEGRAM_BOT_TOKEN`
+   - `TELEGRAM_CHAT_ID`
+5. **Run**: Actions tab → *Abdelmassih Auto Job Hunter* → Run workflow. Alerts arrive in seconds; it then re-runs every 15 minutes automatically.
+
+## Keyword filters
+
+Edit `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` at the top of `index.js`. Currently it includes frontend/fullstack/JS/React/Node/TS/automation keywords and excludes senior, lead, manager, WordPress/PHP stack, support/sales, and intern roles.
