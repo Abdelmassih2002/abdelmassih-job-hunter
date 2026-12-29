@@ -28,7 +28,11 @@ const INCLUDE_KEYWORDS = [
   'ai automation',
   'ai agent',
   'workflow engineer',
-  'automation engineer'
+  'automation engineer',
+  'junior',
+  'entry level',
+  'jr',
+  'juniors'
 ];
 
 // 2. Strict Exclusion List (Seniority & Unwanted Roles)
@@ -38,7 +42,7 @@ const EXCLUDE_KEYWORDS = [
   'sr ',
   'staff',
   'principal',
-  'lead',
+  'lead developer',
   'team lead',
   'tech lead',
   'manager',
@@ -49,8 +53,7 @@ const EXCLUDE_KEYWORDS = [
   'magento',
   'shopify',
   'drupal',
-  'php',
-  'laravel',
+  'php developer',
   'call center',
   'customer service',
   'customer support',
@@ -61,8 +64,7 @@ const EXCLUDE_KEYWORDS = [
   'technical support',
   'data entry',
   'graphic designer',
-  'ui/ux only',
-  'intern' // Remove this word if you are open to internships
+  'ui/ux only'
 ];
 
 const HTTP_HEADERS = {
@@ -149,6 +151,59 @@ async function processNewJob(job) {
 
   seenJobs.push(job.id);
   await sendTelegramAlert(job);
+}
+
+// ==========================================
+// Source 5: StackOverflow Jobs RSS Feed (Tech Jobs)
+// https://stackoverflow.com/jobs/feed
+// ==========================================
+async function fetchStackOverflowJobs() {
+  console.log('🔍 Checking StackOverflow Jobs (RSS)...');
+  try {
+    const feeds = [
+      'https://stackoverflow.com/jobs/feed?q=react',
+      'https://stackoverflow.com/jobs/feed?q=javascript',
+      'https://stackoverflow.com/jobs/feed?q=typescript',
+      'https://stackoverflow.com/jobs/feed?q=fullstack',
+      'https://stackoverflow.com/jobs/feed?q=remote',
+    ];
+
+    for (const feedUrl of feeds) {
+      try {
+        const { data } = await axios.get(feedUrl, {
+          headers: HTTP_HEADERS,
+          timeout: 15000,
+        });
+
+        const $ = cheerio.load(data);
+        const items = $('item').toArray();
+
+        for (const el of items) {
+          const title = $(el).find('title').text().trim();
+          const link = $(el).find('link').text().trim();
+          const companyMatch = $(el).find('author').text().trim();
+          const company = companyMatch || 'Company';
+          const location = $(el).find('span.location').text().trim() || 'Remote';
+
+          if (link && title) {
+            await processNewJob({
+              id: link,
+              source: 'StackOverflow',
+              title,
+              company,
+              location,
+              link,
+            });
+          }
+        }
+        await sleep(500);
+      } catch (feedErr) {
+        // Continue with other feeds
+      }
+    }
+  } catch (err) {
+    console.error('⚠️ StackOverflow Jobs error:', err.message);
+  }
 }
 
 // ==========================================
@@ -333,10 +388,12 @@ async function fetchArbeitnowJobs() {
 async function main() {
   console.log('🚀 Starting job search cycle...');
 
-  await fetchLinkedInJobs();
-  await fetchWuzzufJobs();
+  // Order matters: fastest/most reliable first
   await fetchRemoteOKJobs();
   await fetchArbeitnowJobs();
+  await fetchStackOverflowJobs();
+  await fetchLinkedInJobs();
+  await fetchWuzzufJobs();
 
   if (seenJobs.length > MAX_SEEN_ITEMS) {
     seenJobs = seenJobs.slice(-MAX_SEEN_ITEMS);
