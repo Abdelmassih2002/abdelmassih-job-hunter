@@ -31,4 +31,4 @@ Without `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars it runs in **dry-run 
 
 ## Keyword filters
 
-Edit `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` at the top of `index.js`. Currently it includes frontend/fullstack/JS/React/Node/TS/automation keywords and excludes senior, lead, manager, WordPress/PHP stack, support/sales, and intern roles.
+Edit `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` at the top of `index.js`. Currently it includes frontend/fullstack/JS/React/Node/TS/automation keywords and excludes senior, lead, manager, WordPress/PHP stack, support/sales.
