@@ -11,23 +11,23 @@ Automated job scraper that checks 8 sources every 15 minutes (via GitHub Actions
 | Remotive | Public API | Global remote jobs (with salary) |
 | Jobicy | Public API | Global remote jobs |
 | Himalayas | Public API | Global remote jobs (with salary) |
-| StackOverflow RSS | RSS feed | 5 tech queries |
+| WeWorkRemotely | RSS feed | Global remote programming jobs |
 | LinkedIn (Egypt) | Scraping | Last hour, Egypt; may return 429 |
-| Wuzzuf (Egypt) | Scraping | Egypt; may return 403 |
+| Working Nomads | Public API | Global remote jobs |
 
-LinkedIn and Wuzzuf are blocked sometimes. The scraper skips them and continues with the other sources.
+LinkedIn is rate-limited sometimes. The scraper skips it and continues with the other sources.
 
 ## How a job passes the filters
 
 1. **Keywords:** `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` checked on title + tags, whole words only.
 2. **Eligibility:** skip on-site roles, relocation, and jobs that require work authorization in the US/EU/UK/Canada, or that are limited to those countries. Egypt and worldwide remote jobs pass.
-3. **Salary:** reject only when the job states a salary below the minimum (`MIN_MONTHLY_SALARY_USD` = 600 USD/month or `MIN_MONTHLY_SALARY_EGP` = 15,000 EGP/month).
+3. **Salary:** reject only when the job states a salary below the minimum (`MIN_MONTHLY_SALARY_USD` = 600 USD/month or `MIN_MONTHLY_SALARY_EGP` = 15,000 EGP/month). EUR, GBP, AED and SAR salaries are converted to USD with fixed approximate rates before the check.
 4. **Dedup:** by job ID and by normalized company + title (same job from two sources sends one alert).
 5. **Priority score:** send the alert only when the score is at least `MIN_PRIORITY_SCORE`.
 
 ## Source health alerts
 
-The scraper saves a failure counter for each source in `source_health.json`. If a source fails (error or 0 jobs) for `SOURCE_FAILURE_THRESHOLD` cycles in a row (default 3 = 45 minutes), it sends one warning message to Telegram. If all sources return nothing for the same number of cycles, it sends an "All job sources failed" warning. The counter resets when the source works again.
+The scraper saves a failure counter for each source in `source_health.json`. If a source fails (error or 0 jobs) for `SOURCE_FAILURE_THRESHOLD` cycles in a row (default 3 = 45 minutes), it sends one warning message to Telegram. If all sources fail in one run, it sends an "All job sources failed" warning at once. If the run itself crashes, it sends a short "Job hunter run failed" message. The counter resets when the source works again.
 
 ## Files
 

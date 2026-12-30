@@ -12,8 +12,10 @@ import {
   jobDedupeKey,
   isEligibleJob,
   extractSalaryFromText,
+  parseSalary,
   updateSourceHealth,
   updateCycleHealth,
+  allSourcesFailed,
 } from './index.js';
 
 test('escapeHtml escapes HTML special characters', (t) => {
@@ -110,6 +112,30 @@ test('meetsSalaryRequirement uses EGP minimum (15,000/month)', (t) => {
   assert.ok(!meetsSalaryRequirement({ salary: '12000 EGP monthly' }), '12000 EGP/month should fail');
   assert.ok(meetsSalaryRequirement({ salary: '180000 EGP per year' }), '180000 EGP/year should pass');
   assert.ok(!meetsSalaryRequirement({ salary: '150000 EGP per year' }), '150000 EGP/year should fail');
+});
+
+test('parseSalary detects currency codes and symbols', (t) => {
+  assert.deepStrictEqual(parseSalary('3000 AED monthly'), { monthly: 3000, currency: 'AED' });
+  assert.deepStrictEqual(parseSalary('€2,500 per month'), { monthly: 2500, currency: 'EUR' });
+  assert.deepStrictEqual(parseSalary('£3,000 monthly'), { monthly: 3000, currency: 'GBP' });
+  assert.deepStrictEqual(parseSalary('4000 SAR monthly'), { monthly: 4000, currency: 'SAR' });
+  assert.deepStrictEqual(parseSalary('15000 EGP monthly'), { monthly: 15000, currency: 'EGP' });
+  assert.deepStrictEqual(parseSalary('$2000 monthly'), { monthly: 2000, currency: 'USD' });
+});
+
+test('meetsSalaryRequirement converts other currencies to USD', (t) => {
+  // AED: ~3.67 AED per USD → 600 USD ≈ 2,202 AED per month
+  assert.ok(meetsSalaryRequirement({ salary: '3000 AED monthly' }), '3000 AED (~817 USD) should pass');
+  assert.ok(!meetsSalaryRequirement({ salary: '1500 AED monthly' }), '1500 AED (~409 USD) should fail');
+  // EUR
+  assert.ok(meetsSalaryRequirement({ salary: '€1000 monthly' }), '1000 EUR (~1080 USD) should pass');
+  assert.ok(!meetsSalaryRequirement({ salary: '€500 monthly' }), '500 EUR (~540 USD) should fail');
+  // GBP
+  assert.ok(meetsSalaryRequirement({ salary: '£1000 monthly' }), '1000 GBP (~1270 USD) should pass');
+  assert.ok(!meetsSalaryRequirement({ salary: '£300 monthly' }), '300 GBP (~381 USD) should fail');
+  // SAR: ~3.75 SAR per USD → 600 USD = 2250 SAR per month
+  assert.ok(meetsSalaryRequirement({ salary: '3000 SAR monthly' }), '3000 SAR (~800 USD) should pass');
+  assert.ok(!meetsSalaryRequirement({ salary: '1500 SAR monthly' }), '1500 SAR (~400 USD) should fail');
 });
 
 test('meetsSalaryRequirement checks salary from description too', (t) => {
@@ -212,6 +238,12 @@ test('updateSourceHealth counts failures and alerts once at threshold', (t) => {
   const recovered = updateSourceHealth(state, 'A', { ok: true, found: 2 });
   assert.strictEqual(recovered.failures, 0);
   assert.strictEqual(state.sources.A.failures, 0);
+});
+
+test('allSourcesFailed is true only when every source has an error', (t) => {
+  assert.strictEqual(allSourcesFailed([{ error: '403' }, { error: 'timeout' }]), true);
+  assert.strictEqual(allSourcesFailed([{ error: '403' }, { error: null }]), false);
+  assert.strictEqual(allSourcesFailed([]), false);
 });
 
 test('updateCycleHealth alerts when all sources are empty for 3 cycles', (t) => {

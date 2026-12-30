@@ -80,7 +80,7 @@ const HTTP_HEADERS = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
-// Rotating User-Agents to reduce bot-block (LinkedIn/Wuzzuf) and rate-limit (429) hits
+// Rotating User-Agents to reduce rate-limit (429) hits
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
@@ -185,9 +185,30 @@ const MIN_PRIORITY_SCORE = parseEnvNumber('MIN_PRIORITY_SCORE', 30);
 // Approximate EGP per USD for salary text given in Egyptian pounds
 const EGP_PER_USD = 50;
 
+// Approximate value of one unit of each currency in USD.
+// Used only to compare salaries with MIN_MONTHLY_SALARY_USD.
+const CURRENCY_TO_USD = {
+  USD: 1,
+  EGP: 1 / EGP_PER_USD,
+  EUR: 1.08,
+  GBP: 1.27,
+  AED: 1 / 3.67,
+  SAR: 1 / 3.75,
+};
+
+// Detect the currency of a salary text. Unknown currencies fall back to USD.
+function detectCurrency(text) {
+  if (/\begp\b|\ble\b|l\.e\./.test(text)) return 'EGP';
+  if (/£|\bgbp\b/.test(text)) return 'GBP';
+  if (/€|\beur\b/.test(text)) return 'EUR';
+  if (/\baed\b|\bdirhams?\b/.test(text)) return 'AED';
+  if (/\bsar\b|\briyals?\b/.test(text)) return 'SAR';
+  return 'USD';
+}
+
 // Parse a salary string into its monthly amount in the original currency.
 // Understands monthly / annual / hourly periods, ranges and "k" suffixes.
-// Returns { monthly, currency } where currency is 'EGP' or 'USD', or null.
+// Returns { monthly, currency } where currency is USD, EGP, EUR, GBP, AED or SAR, or null.
 function parseSalary(salaryText) {
   if (!salaryText) return null;
 
@@ -217,16 +238,16 @@ function parseSalary(salaryText) {
     amount /= 12;
   }
 
-  const currency = /\begp\b|£/.test(text) ? 'EGP' : 'USD';
+  const currency = detectCurrency(text);
   return { monthly: amount, currency };
 }
 
-// Convert salary string to monthly USD (rough estimation, EGP at 50 EGP/USD).
+// Convert salary string to monthly USD (rough estimation with fixed rates).
 // Returns null if no number can be parsed.
 function parseSalaryToMonthlyUSD(salaryText) {
   const parsed = parseSalary(salaryText);
   if (!parsed) return null;
-  return parsed.currency === 'EGP' ? parsed.monthly / EGP_PER_USD : parsed.monthly;
+  return parsed.monthly * (CURRENCY_TO_USD[parsed.currency] || 1);
 }
 
 // Find a salary mention that has an explicit label (e.g. "Salary: $2500 per month").
@@ -246,8 +267,8 @@ function extractSalaryFromText(text) {
 }
 
 // Check if job meets minimum salary requirement.
-// USD salaries are compared with MIN_MONTHLY_SALARY_USD (600).
 // EGP salaries are compared with MIN_MONTHLY_SALARY_EGP (15,000).
+// Other currencies are converted to USD and compared with MIN_MONTHLY_SALARY_USD (600).
 function meetsSalaryRequirement(job) {
   // If no minimum set, everyone passes
   if (MIN_MONTHLY_SALARY_USD === 0 && MIN_MONTHLY_SALARY_EGP === 0) return true;
@@ -264,12 +285,16 @@ function meetsSalaryRequirement(job) {
     const parsed = parseSalary(field || '');
     if (!parsed) continue;
     foundExplicitSalary = true;
-    const min =
-      parsed.currency === 'EGP' ? MIN_MONTHLY_SALARY_EGP : MIN_MONTHLY_SALARY_USD;
+    const isEgp = parsed.currency === 'EGP';
+    const min = isEgp ? MIN_MONTHLY_SALARY_EGP : MIN_MONTHLY_SALARY_USD;
     // A disabled threshold for this currency → pass
     if (min === 0) return true;
+    // Compare in the original currency for EGP, or convert to USD for others
+    const comparable = isEgp
+      ? parsed.monthly
+      : parsed.monthly * (CURRENCY_TO_USD[parsed.currency] || 1);
     // An explicit salary that meets the minimum → pass
-    if (parsed.monthly >= min) return true;
+    if (comparable >= min) return true;
   }
 
   // If the job states an explicit salary but it's below the minimum → reject
@@ -624,68 +649,46 @@ function sleep(ms) {
 }
 
 // ==========================================
-// Source 5: StackOverflow Jobs RSS Feed (Tech Jobs)
-// https://stackoverflow.com/jobs/feed
+// Source 5: WeWorkRemotely RSS Feed (Global Remote Tech Jobs)
+// https://weworkremotely.com/categories/remote-programming-jobs.rss
 // ==========================================
-async function fetchStackOverflowJobs() {
-  console.log('🔍 Checking StackOverflow Jobs (RSS)...');
-  const feeds = [
-    'https://stackoverflow.com/jobs/feed?q=react',
-    'https://stackoverflow.com/jobs/feed?q=javascript',
-    'https://stackoverflow.com/jobs/feed?q=typescript',
-    'https://stackoverflow.com/jobs/feed?q=fullstack',
-    'https://stackoverflow.com/jobs/feed?q=remote',
-  ];
+async function fetchWeWorkRemotelyJobs() {
+  console.log('🔍 Checking WeWorkRemotely (RSS)...');
+  const feedUrl = 'https://weworkremotely.com/categories/remote-programming-jobs.rss';
+  const { data } = await fetchWithRetry(feedUrl, { timeout: 15000, retries: 1 });
+
+  const $ = cheerio.load(data);
+  const items = $('item').toArray();
+  if (items.length === 0) throw new Error('unexpected RSS response');
+
   let found = 0;
-  let lastError = null;
+  for (const el of items) {
+    const rawTitle = $(el).find('title').first().text().trim();
+    const guid = $(el).find('guid').first().text().trim();
+    // cheerio treats <link> as an empty tag in HTML mode, so the guid URL is the safe link
+    const link = guid || $(el).find('link').first().text().trim();
+    if (!rawTitle || !link) continue;
+    found++;
 
-  for (const feedUrl of feeds) {
-    try {
-      const { data } = await fetchWithRetry(feedUrl, { timeout: 15000, retries: 2 });
+    // Titles look like "Company Name: Job Title"
+    const sep = rawTitle.indexOf(': ');
+    const company = sep > 0 ? rawTitle.slice(0, sep).trim() : 'Remote Company';
+    const title = sep > 0 ? rawTitle.slice(sep + 2).trim() : rawTitle;
+    const region = $(el).find('region').first().text().trim();
+    const category = $(el).find('category').first().text().trim();
+    const description = stripHtml($(el).find('description').first().text());
 
-      const $ = cheerio.load(data);
-      const items = $('item').toArray();
-
-      for (const el of items) {
-        const title = $(el).find('title').text().trim();
-        const link = $(el).find('link').text().trim();
-        const companyMatch = $(el).find('author').text().trim();
-        const company = companyMatch || 'Company';
-        const location =
-          $(el).find('span.location').text().trim() ||
-          $(el).find('location').text().trim() ||
-          $(el).find('region').text().trim() ||
-          'Remote';
-        const tags = $(el)
-          .find('category')
-          .toArray()
-          .map((c) => $(c).text().trim())
-          .filter(Boolean)
-          .join(' ');
-        const description = stripHtml($(el).find('description').text());
-
-        if (link && title) {
-          found++;
-          await processNewJob({
-            id: link,
-            source: 'StackOverflow',
-            title,
-            company,
-            location,
-            link,
-            tags,
-            description,
-          });
-        }
-      }
-      await sleep(500);
-    } catch (feedErr) {
-      lastError = feedErr.message;
-      console.error('⚠️ StackOverflow feed error:', feedErr.message);
-    }
+    await processNewJob({
+      id: `wwr_${guid || link}`,
+      source: 'WeWorkRemotely',
+      title,
+      company,
+      location: region ? `Remote (${region})` : 'Remote (Worldwide)',
+      link,
+      tags: category,
+      description,
+    });
   }
-
-  if (found === 0 && lastError) throw new Error(lastError);
   return found;
 }
 
@@ -747,59 +750,38 @@ async function fetchLinkedInJobs() {
 }
 
 // ==========================================
-// Source 2: Wuzzuf (Latest Tech Jobs in Egypt)
+// Source 2: Working Nomads Public API (Global Remote Jobs)
+// https://www.workingnomads.com/api/exposed_jobs/
 // ==========================================
-async function fetchWuzzufJobs() {
-  console.log('🔍 Checking Wuzzuf...');
-  const wuzzufUrls = [
-    'https://wuzzuf.net/search/jobs/?q=frontend&a=hpb',
-    'https://wuzzuf.net/search/jobs/?q=react&a=hpb',
-    'https://wuzzuf.net/search/jobs/?q=full%20stack&a=hpb',
-    'https://wuzzuf.net/search/jobs/?q=javascript&a=hpb'
-  ];
+async function fetchWorkingNomadsJobs() {
+  console.log('🔍 Checking Working Nomads API...');
+  const { data } = await fetchWithRetry('https://www.workingnomads.com/api/exposed_jobs/', {
+    timeout: 15000,
+    retries: 1,
+    extraHeaders: { Accept: 'application/json' },
+  });
+
+  if (!Array.isArray(data)) throw new Error('unexpected API response');
+
   let found = 0;
-  let lastError = null;
+  for (const item of data) {
+    if (!item.title || !item.url) continue;
+    found++;
+    const tagsText = [item.category_name || '', item.tags || '']
+      .filter(Boolean)
+      .join(' ');
 
-  for (const url of wuzzufUrls) {
-    try {
-      const { data } = await fetchWithRetry(url, { timeout: 12000, retries: 2 });
-
-      const $ = cheerio.load(data);
-      const jobCards = $('div.css-1gatmva').toArray();
-
-      for (const el of jobCards) {
-        const titleAnchor = $(el).find('h2.css-m604qf a');
-        const title = titleAnchor.text().trim();
-        const href = titleAnchor.attr('href');
-        const fullLink = href
-          ? href.startsWith('http')
-            ? href.split('?')[0]
-            : `https://wuzzuf.net${href.split('?')[0]}`
-          : null;
-        const company = $(el).find('a.css-17s97q8').text().replace(/-/g, '').trim() || 'Company on Wuzzuf';
-        const location = $(el).find('span.css-5wys0k').text().trim() || 'Cairo, Egypt';
-        const workType = $(el).find('span.css-1ve4b75').text().trim();
-
-        if (fullLink && title) {
-          found++;
-          await processNewJob({
-            id: fullLink,
-            source: 'Wuzzuf',
-            title,
-            company,
-            location: workType ? `${location} (${workType})` : location,
-            link: fullLink,
-          });
-        }
-      }
-      await sleep(800);
-    } catch (err) {
-      lastError = err.message;
-      console.error('⚠️ Temporary Wuzzuf error:', err.message);
-    }
+    await processNewJob({
+      id: `workingnomads_${item.url}`,
+      source: 'Working Nomads',
+      title: item.title,
+      company: item.company_name || 'Remote Company',
+      location: item.location ? `Remote (${item.location})` : 'Remote (Worldwide)',
+      link: item.url,
+      tags: tagsText,
+      description: stripHtml(item.description || ''),
+    });
   }
-
-  if (found === 0 && lastError) throw new Error(lastError);
   return found;
 }
 
@@ -1077,6 +1059,11 @@ function updateCycleHealth(healthState, totalFound) {
   return healthState.allEmptyCycles === SOURCE_FAILURE_THRESHOLD;
 }
 
+// True when every source of the cycle returned an error
+function allSourcesFailed(results) {
+  return Array.isArray(results) && results.length > 0 && results.every((r) => Boolean(r.error));
+}
+
 function saveHealth() {
   try {
     const tmp = `${HEALTH_FILE}.tmp`;
@@ -1126,8 +1113,10 @@ export {
   jobDedupeKey,
   isEligibleJob,
   extractSalaryFromText,
+  parseSalary,
   updateSourceHealth,
   updateCycleHealth,
+  allSourcesFailed,
 };
 
 // ==========================================
@@ -1143,14 +1132,16 @@ async function main() {
     ['Remotive API', fetchRemotiveJobs],
     ['Jobicy API', fetchJobicyJobs],
     ['Himalayas API', fetchHimalayasJobs],
-    ['StackOverflow RSS', fetchStackOverflowJobs],
+    ['WeWorkRemotely RSS', fetchWeWorkRemotelyJobs],
     ['LinkedIn (Egypt)', fetchLinkedInJobs],
-    ['Wuzzuf (Egypt)', fetchWuzzufJobs],
+    ['Working Nomads API', fetchWorkingNomadsJobs],
   ];
 
+  const results = [];
   let totalFound = 0;
   for (const [name, fn] of sources) {
     const result = await runSource(name, fn);
+    results.push({ ...result, name });
     totalFound += result.found;
 
     if (result.shouldAlert) {
@@ -1164,9 +1155,18 @@ async function main() {
     }
   }
 
+  const allFailed = allSourcesFailed(results);
   const allEmpty = updateCycleHealth(health, totalFound);
   saveHealth();
-  if (allEmpty) {
+  if (allFailed) {
+    const lines = results.map((r) => `- ${r.name}: ${r.error}`).join('\n');
+    await sendSystemAlert(
+      `⚠️ <b>All job sources failed</b>\n\n` +
+        `All ${results.length} sources failed in this run:\n` +
+        `${escapeHtml(lines)}\n\n` +
+        `Check the GitHub Actions logs.`
+    );
+  } else if (allEmpty) {
     await sendSystemAlert(
       `⚠️ <b>All job sources failed</b>\n\n` +
         `No source returned any jobs for ${health.allEmptyCycles} cycles in a row.\n` +
@@ -1210,7 +1210,7 @@ if (isMain && process.env.NODE_ENV !== 'test') {
       process.exitCode = 1;
     });
   } else {
-    main().catch((err) => {
+    main().catch(async (err) => {
       console.error('💥 Unhandled error in job search cycle:', err.message);
       try {
         saveSeenJobs();
@@ -1218,6 +1218,11 @@ if (isMain && process.env.NODE_ENV !== 'test') {
         console.error('⚠️ Could not save seen_jobs.json after error:', saveErr.message);
       }
       saveHealth();
+      await sendSystemAlert(
+        `💥 <b>Job hunter run failed</b>\n\n` +
+          `<b>Error:</b> ${escapeHtml(err.message)}\n\n` +
+          `Check the GitHub Actions logs.`
+      );
     });
   }
 }

@@ -1,24 +1,31 @@
 Key files in abdelmassih-job-hunter:
 
-1. index.js — Main scraper script (Node.js ES module). Fetches jobs from 5 sources:
+1. index.js — Main scraper script (Node.js ES module). Fetches jobs from 8 sources:
    - RemoteOK (public API)
    - Arbeitnow (public API)
-   - StackOverflow RSS (5 query params)
+   - Remotive (public API, with salary)
+   - Jobicy (public API, with salary)
+   - Himalayas (public API, with salary)
+   - WeWorkRemotely (RSS feed)
    - LinkedIn (with rate-limit handling)
-   - Wuzzuf (with bot-block handling)
+   - Working Nomads (public API)
 
-   Filters: INCLUDE_KEYWORDS / EXCLUDE_KEYWORDS, salary filter (MIN_MONTHLY_SALARY_USD = 600), priority scoring (0-100).
+   Filters: INCLUDE_KEYWORDS / EXCLUDE_KEYWORDS, eligibility filter (isEligibleJob),
+   salary filter (MIN_MONTHLY_SALARY_USD = 600, MIN_MONTHLY_SALARY_EGP = 15000;
+   EUR/GBP/AED/SAR converted to USD with fixed approximate rates), priority scoring (0-100).
    Sends Telegram alerts via HTML parse_mode with priority badges.
    Deduplicates using seen_jobs.json.
+   Sends system alerts for source failures, all-sources-failed runs, and crashed runs.
 
 2. .github/workflows/check-jobs.yml — GitHub Actions workflow.
    Triggers: cron `*/15 * * * *` (every 15 min) + workflow_dispatch.
-   Steps: checkout, npm install, npm start (with TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID secrets),
-   commit/push seen_jobs.json with "[skip ci]" to avoid infinite loops.
+   Steps: checkout, npm ci, npm test, npm start (with TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID secrets
+   and optional Repository variables), commit/push seen_jobs.json and source_health.json with
+   "[skip ci]" to avoid infinite loops.
 
 3. seen_jobs.json — Dedup memory file. Contains job IDs already processed.
    Auto-updated and committed by the GitHub Actions workflow.
-   Format: JSON array of job ID strings.
+   Format: JSON array of job ID strings (plus `key:company|title` entries).
 
 4. APPLICATIONS.md — Job application tracking template.
    Tracks applied positions, status, dates, salary offers, next steps.
@@ -28,5 +35,6 @@ Key files in abdelmassih-job-hunter:
    Includes timeline (need job by May 15, 2027), salary target (~15000 EGP), apartment goal (2M EGP).
 
 6. README.md — Project overview and setup guide.
-   Documents 5 job sources, keyword filters, local test commands,
-   GitHub setup steps (bot token, chat ID, secrets), workflow behavior.
+   Documents 8 job sources, keyword filters, salary and currency rules, local test commands
+   (`npm test`, `npm run test-telegram`), GitHub setup steps (bot token, chat ID, secrets),
+   workflow behavior.
