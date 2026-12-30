@@ -1,0 +1,32 @@
+Key files in abdelmassih-job-hunter:
+
+1. index.js — Main scraper script (Node.js ES module). Fetches jobs from 5 sources:
+   - RemoteOK (public API)
+   - Arbeitnow (public API)
+   - StackOverflow RSS (5 query params)
+   - LinkedIn (with rate-limit handling)
+   - Wuzzuf (with bot-block handling)
+
+   Filters: INCLUDE_KEYWORDS / EXCLUDE_KEYWORDS, salary filter (MIN_MONTHLY_SALARY_USD = 1500), priority scoring (0-100).
+   Sends Telegram alerts via HTML parse_mode with priority badges.
+   Deduplicates using seen_jobs.json.
+
+2. .github/workflows/check-jobs.yml — GitHub Actions workflow.
+   Triggers: cron `*/15 * * * *` (every 15 min) + workflow_dispatch.
+   Steps: checkout, npm install, npm start (with TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID secrets),
+   commit/push seen_jobs.json with "[skip ci]" to avoid infinite loops.
+
+3. seen_jobs.json — Dedup memory file. Contains job IDs already processed.
+   Auto-updated and committed by the GitHub Actions workflow.
+   Format: JSON array of job ID strings.
+
+4. APPLICATIONS.md — Job application tracking template.
+   Tracks applied positions, status, dates, salary offers, next steps.
+
+5. GETTING_FIRST_JOB.md — 3-page action plan for getting first job.
+   Covers Telegram setup, GitHub deployment, application strategy.
+   Includes timeline (need job by May 15, 2027), salary target (~15000 EGP), apartment goal (2M EGP).
+
+6. README.md — Project overview and setup guide.
+   Documents 5 job sources, keyword filters, local test commands,
+   GitHub setup steps (bot token, chat ID, secrets), workflow behavior.

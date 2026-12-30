@@ -34,3 +34,14 @@ Without `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars it runs in **dry-run 
 Edit `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` at the top of `index.js`. Currently includes:
 - **Include**: frontend, react, next.js, fullstack, node.js, typescript, javascript, AI/automation, junior, entry-level, jr, juniors
 - **Exclude**: senior, sr., staff, lead, manager, architect, WordPress/PHP, support/sales, etc.
+
+```
+abdelmassih-job-hunter
+├─ APPLICATIONS.md
+├─ GETTING_FIRST_JOB.md
+├─ index.js
+├─ package.json
+├─ README.md
+└─ seen_jobs.json
+
+```

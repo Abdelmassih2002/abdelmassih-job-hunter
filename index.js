@@ -2,6 +2,24 @@ import axios from 'axios';
 import * as cheerio from 'cheerio';
 import fs from 'fs';
 
+// Auto-load .env file if it exists (for local testing)
+// On GitHub Actions the secrets come from environment variables instead
+try {
+  if (fs.existsSync('./.env')) {
+    for (const line of fs.readFileSync('./.env', 'utf-8').split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq === -1) continue;
+      const key = trimmed.slice(0, eq).trim();
+      const value = trimmed.slice(eq + 1).trim();
+      if (!(key in process.env)) process.env[key] = value;
+    }
+  }
+} catch (err) {
+  console.error('⚠️ Could not read .env file:', err.message);
+}
+
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 const SEEN_FILE = './seen_jobs.json';
@@ -272,6 +290,14 @@ async function processNewJob(job) {
   if (!job.id || !job.title || !job.link) return;
   if (seenJobs.includes(job.id)) return;
   if (!isMatchingJob(job.title, job.tags || '')) return;
+
+  // Salary filter: only reject when the job states a salary below your minimum.
+  // Most postings don't state one, so we let those through (the priority score ranks them).
+  if (!meetsSalaryRequirement(job)) {
+    console.log(`💰 Skipped (salary below ${MIN_MONTHLY_SALARY_USD}$): [${job.source}] ${job.title}`);
+    seenJobs.push(job.id);
+    return;
+  }
 
   // Add priority score to job for tracking
   job.priorityScore = scoreJob(job);

@@ -1,2 +1,19 @@
+# Dependencies
 node_modules/
 package-lock.json
+
+# Secrets - NEVER commit this
+.env
+.env.*
+
+# OS/editor temp files
+.DS_Store
+*.swp
+*.swo
+*.lock
+
+# Local AI scratch/session logs
+*.log
+
+# Keep seen_jobs.json tracked by GitHub Actions (for auto commits)
+seen_jobs.json
