@@ -8,63 +8,45 @@ const SEEN_FILE = './seen_jobs.json';
 const MAX_SEEN_ITEMS = 500;
 
 // 1. Target Keywords (Tailored to your stack)
+// FAST TRACK KEYWORDS - Priority for quick job matching
 const INCLUDE_KEYWORDS = [
-  'frontend',
-  'front-end',
-  'front end',
-  'react',
-  'next.js',
-  'nextjs',
-  'full stack',
-  'fullstack',
-  'full-stack',
-  'node.js',
-  'nodejs',
-  'typescript',
-  'javascript',
-  'software engineer',
-  'software developer',
-  'web developer',
-  'ai automation',
-  'ai agent',
-  'workflow engineer',
-  'automation engineer',
-  'junior',
-  'entry level',
-  'jr',
-  'juniors'
+  // Primary - what you want
+  'frontend', 'react', 'next.js', 'nextjs', 'fullstack', 'full-stack',
+  'typescript', 'javascript', 'ai automation', 'ai agent',
+  'junior', 'entry level', 'jr', 'juniors',
+
+  // High response rate - companies hire fast
+  'senior frontend would train', 'learn react', 'mentor provided',
+  'training program', 'on-the-job training', 'bootcamp grad',
+  'portfolio reviewed', 'take-home project',
+
+  // Remote work - your priority
+  'remote Egypt', 'remote worldwide', 'fully remote',
+
+  // Fast hiring - startups and scale-ups
+  'hiring fast', 'immediate start', 'join our team'
 ];
 
 // 2. Strict Exclusion List (Seniority & Unwanted Roles)
+// EXCLUDE_KEYWORDS - filter OUT to find Junior/Entry-level FAST
 const EXCLUDE_KEYWORDS = [
-  'senior',
-  'sr.',
-  'sr ',
-  'staff',
-  'principal',
-  'lead developer',
-  'team lead',
-  'tech lead',
-  'manager',
-  'director',
-  'head of',
-  'architect',
-  'wordpress',
-  'magento',
-  'shopify',
-  'drupal',
-  'php developer',
-  'call center',
-  'customer service',
-  'customer support',
-  'sales',
-  'telemarketing',
-  'it support',
-  'help desk',
-  'technical support',
-  'data entry',
-  'graphic designer',
-  'ui/ux only'
+  // Too senior - skip these entirely
+  'senior', 'sr.', 'sr ', 'staff', 'principal', 'director',
+  'head of', 'chief', 'vp', 'vice president',
+
+  // Management & lead roles - too high salary bracket
+  'lead developer', 'team lead', 'tech lead',
+  'manager', 'engineering manager', 'product manager',
+
+  // Domain-specific exclusions
+  'wordpress', 'magento', 'shopify', 'drupal', 'php developer',
+  'call center', 'customer service', 'customer support',
+  'sales', 'telemarketing', 'it support', 'help desk',
+  'technical support', 'data entry', 'graphic designer',
+  'ui/ux only',
+
+  // Avoid these unless explicitly "junior + training"
+  'architect'
 ];
 
 const HTTP_HEADERS = {

@@ -1,10 +1,10 @@
 # Abdelmassih Job Hunter
 
-Automated job scraper that checks LinkedIn, Wuzzuf, RemoteOK and Arbeitnow every 15 minutes (via GitHub Actions) and sends matching **Junior Fullstack / Frontend** roles to Telegram.
+Automated job scraper that checks 5 sources every 15 minutes (via GitHub Actions) and sends matching **Junior Fullstack / Frontend** roles to Telegram.
 
 ## Files
 
-- `index.js` — the scraper (4 sources, keyword filter, Telegram alerts, dedup via `seen_jobs.json`)
+- `index.js` — the scraper (5 sources: RemoteOK, Arbeitnow, StackOverflow RSS, LinkedIn, Wuzzuf; keyword filter; Telegram alerts; dedup via `seen_jobs.json`)
 - `.github/workflows/check-jobs.yml` — GitHub Actions workflow, runs every 15 minutes
 - `seen_jobs.json` — dedup memory (auto-updated and committed by the workflow)
 
@@ -15,7 +15,7 @@ npm install
 npm start
 ```
 
-Without `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars it runs in **dry-run mode**: it fetches all four sources and prints what it *would* send, without posting to Telegram.
+Without `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars it runs in **dry-run mode**: it fetches all sources and prints what it *would* send, without posting to Telegram.
 
 ## Setup on GitHub
 
@@ -31,4 +31,6 @@ Without `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars it runs in **dry-run 
 
 ## Keyword filters
 
-Edit `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` at the top of `index.js`. Currently it includes frontend/fullstack/JS/React/Node/TS/automation keywords and excludes senior, lead, manager, WordPress/PHP stack, support/sales.
+Edit `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` at the top of `index.js`. Currently includes:
+- **Include**: frontend, react, next.js, fullstack, node.js, typescript, javascript, AI/automation, junior, entry-level, jr, juniors
+- **Exclude**: senior, sr., staff, lead, manager, architect, WordPress/PHP, support/sales, etc.
