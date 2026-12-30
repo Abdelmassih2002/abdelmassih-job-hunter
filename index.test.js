@@ -7,6 +7,13 @@ import {
   parseSalaryToMonthlyUSD,
   escapeHtml,
   trimSeenJobs,
+  containsWord,
+  stripHtml,
+  jobDedupeKey,
+  isEligibleJob,
+  extractSalaryFromText,
+  updateSourceHealth,
+  updateCycleHealth,
 } from './index.js';
 
 test('escapeHtml escapes HTML special characters', (t) => {
@@ -58,6 +65,21 @@ test('isMatchingJob includes target keywords and excludes unwanted ones', (t) =>
   assert.ok(!isMatchingJob('Lead Developer'), 'lead should be excluded');
 });
 
+test('isMatchingJob uses whole words and checks exclusions in tags', (t) => {
+  assert.ok(!isMatchingJob('Reactive Systems Engineer'), 'react must not match reactive');
+  assert.ok(!isMatchingJob('Frontend Developer', 'react sales'), 'excluded word in tags should skip job');
+  assert.ok(!isMatchingJob('Senior Frontend Developer'), 'senior should always be excluded');
+  assert.ok(isMatchingJob('React Developer'), 'react should match as a whole word');
+  assert.ok(isMatchingJob('Frontend Developer', 'react typescript'), 'tags should help matching');
+});
+
+test('containsWord matches whole words only', (t) => {
+  assert.ok(containsWord('we need a react developer', 'react'));
+  assert.ok(!containsWord('reactive systems', 'react'));
+  assert.ok(containsWord('next.js developer', 'next.js'));
+  assert.ok(!containsWord('', 'react'));
+});
+
 test('meetsSalaryRequirement passes explicit salary above minimum', (t) => {
   assert.ok(meetsSalaryRequirement({ salary: '$2000', company: 'X' }), '$2000 >= 1500 should pass');
   assert.ok(
@@ -67,7 +89,6 @@ test('meetsSalaryRequirement passes explicit salary above minimum', (t) => {
 });
 
 test('meetsSalaryRequirement does not reject jobs with no stated salary', (t) => {
-  // Most postings don't list a salary; they should pass through to priority scoring
   assert.ok(meetsSalaryRequirement({ company: 'Startup', location: 'Remote' }), 'no salary should pass');
   assert.ok(meetsSalaryRequirement({}), 'empty job should pass');
 });
@@ -75,6 +96,21 @@ test('meetsSalaryRequirement does not reject jobs with no stated salary', (t) =>
 test('meetsSalaryRequirement passes high-salary companies even without salary', (t) => {
   assert.ok(meetsSalaryRequirement({ company: 'Google', salary: '' }), 'google should pass');
   assert.ok(meetsSalaryRequirement({ company: 'Amazon' }), 'amazon should pass');
+});
+
+test('meetsSalaryRequirement checks salary from description too', (t) => {
+  assert.ok(meetsSalaryRequirement({ description: 'Salary: $2500 per month' }));
+  assert.ok(!meetsSalaryRequirement({ description: 'Salary: $800 per month' }));
+});
+
+test('meetsSalaryRequirement ignores random numbers in description', (t) => {
+  assert.ok(
+    meetsSalaryRequirement({
+      description: 'We have 100 employees and were founded in 2015. Competitive pay.',
+    }),
+    'team size and year must not be read as salary'
+  );
+  assert.strictEqual(extractSalaryFromText('Founded in 2015 with 100 people'), null);
 });
 
 test('parseSalaryToMonthlyUSD parses common formats', (t) => {
@@ -99,12 +135,77 @@ test('parseSalaryToMonthlyUSD parses common formats', (t) => {
   assert.ok(Math.abs(parseSalaryToMonthlyUSD('$60000') - 5000) < 0.01);
 });
 
-test('meetsSalaryRequirement checks salary from description too', (t) => {
-  assert.ok(meetsSalaryRequirement({ description: 'Salary: $2500 per month' }));
-  assert.ok(!meetsSalaryRequirement({ description: 'Salary: $800 per month' }));
-});
-
 test('trimSeenJobs removes duplicates and keeps the newest entries', (t) => {
   assert.deepStrictEqual(trimSeenJobs(['a', 'b', 'a', 'c'], 10), ['a', 'b', 'c']);
   assert.deepStrictEqual(trimSeenJobs(['1', '2', '3', '4'], 2), ['3', '4']);
+});
+
+test('stripHtml removes tags and decodes entities', (t) => {
+  assert.strictEqual(stripHtml('<p>Hello&nbsp;<b>World</b> &amp; more</p>'), 'Hello World & more');
+  assert.strictEqual(stripHtml(''), '');
+  assert.strictEqual(stripHtml(null), '');
+});
+
+test('jobDedupeKey normalizes company and title for cross-source dedupe', (t) => {
+  const a = jobDedupeKey({ company: 'Tech Corp.', title: 'Junior React Developer (Remote)' });
+  const b = jobDedupeKey({ company: 'tech corp', title: 'junior react developer remote' });
+  assert.ok(a);
+  assert.strictEqual(a, b);
+  assert.notStrictEqual(a, jobDedupeKey({ company: 'Tech Corp', title: 'Frontend Developer' }));
+  assert.strictEqual(jobDedupeKey({ company: 'Not specified', title: 'Frontend Developer' }), null);
+  assert.strictEqual(jobDedupeKey({ company: 'Company', title: 'Frontend Developer' }), null);
+});
+
+test('isEligibleJob rejects on-site and country-restricted jobs', (t) => {
+  assert.ok(isEligibleJob({ title: 'Frontend Developer', location: 'Remote (Worldwide)' }));
+  assert.ok(isEligibleJob({ title: 'Frontend Developer', location: 'Cairo, Egypt' }));
+  assert.ok(isEligibleJob({ title: 'Frontend Developer', location: 'Remote' }));
+  assert.ok(!isEligibleJob({ title: 'Frontend Developer', location: 'Remote (USA)' }));
+  assert.ok(!isEligibleJob({ title: 'Frontend Developer', location: 'Remote (Germany)' }));
+  assert.ok(
+    !isEligibleJob({
+      title: 'Frontend Developer',
+      location: 'Remote',
+      description: 'This is an on-site role in Cairo.',
+    })
+  );
+  assert.ok(
+    !isEligibleJob({
+      title: 'Frontend Developer',
+      location: 'Remote',
+      description: 'You must be authorized to work in the US.',
+    })
+  );
+  assert.ok(
+    !isEligibleJob({
+      title: 'Frontend Developer',
+      location: 'Remote',
+      description: 'Must be based in Europe.',
+    })
+  );
+});
+
+test('updateSourceHealth counts failures and alerts once at threshold', (t) => {
+  const state = { sources: {} };
+  assert.strictEqual(updateSourceHealth(state, 'A', { ok: true, found: 5 }).shouldAlert, false);
+  assert.strictEqual(updateSourceHealth(state, 'A', { ok: false, error: '403' }).shouldAlert, false);
+  assert.strictEqual(updateSourceHealth(state, 'A', { ok: false, error: '403' }).shouldAlert, false);
+  const third = updateSourceHealth(state, 'A', { ok: false, error: '403' });
+  assert.strictEqual(third.failures, 3);
+  assert.strictEqual(third.shouldAlert, true);
+  assert.strictEqual(state.sources.A.failures, 3);
+  assert.strictEqual(updateSourceHealth(state, 'A', { ok: false, error: '403' }).shouldAlert, false);
+  const recovered = updateSourceHealth(state, 'A', { ok: true, found: 2 });
+  assert.strictEqual(recovered.failures, 0);
+  assert.strictEqual(state.sources.A.failures, 0);
+});
+
+test('updateCycleHealth alerts when all sources are empty for 3 cycles', (t) => {
+  const state = { allEmptyCycles: 0 };
+  assert.strictEqual(updateCycleHealth(state, 0), false);
+  assert.strictEqual(updateCycleHealth(state, 0), false);
+  assert.strictEqual(updateCycleHealth(state, 0), true);
+  assert.strictEqual(state.allEmptyCycles, 3);
+  assert.strictEqual(updateCycleHealth(state, 10), false);
+  assert.strictEqual(state.allEmptyCycles, 0);
 });

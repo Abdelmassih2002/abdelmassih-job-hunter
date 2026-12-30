@@ -23,6 +23,7 @@ try {
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 const SEEN_FILE = './seen_jobs.json';
+const HEALTH_FILE = './source_health.json';
 const MAX_SEEN_ITEMS = 500;
 
 // 1. Target Keywords (Tailored to your stack)
@@ -34,7 +35,7 @@ const DEFAULT_INCLUDE_KEYWORDS = [
   'junior', 'entry level', 'jr', 'juniors',
 
   // High response rate - companies hire fast
-  'senior frontend would train', 'learn react', 'mentor provided',
+  'learn react', 'mentor provided',
   'training program', 'on-the-job training', 'bootcamp grad',
   'portfolio reviewed', 'take-home project',
 
@@ -42,7 +43,7 @@ const DEFAULT_INCLUDE_KEYWORDS = [
   'remote Egypt', 'remote worldwide', 'fully remote',
 
   // Fast hiring - startups and scale-ups
-  'hiring fast', 'immediate start', 'join our team'
+  'hiring fast', 'immediate start'
 ];
 
 // Override via INCLUDE_KEYWORDS env var (comma-separated), e.g. from .env / GitHub secrets
@@ -52,7 +53,7 @@ const INCLUDE_KEYWORDS = parseEnvList('INCLUDE_KEYWORDS', DEFAULT_INCLUDE_KEYWOR
 // EXCLUDE_KEYWORDS - filter OUT to find Junior/Entry-level FAST
 const DEFAULT_EXCLUDE_KEYWORDS = [
   // Too senior - skip these entirely
-  'senior', 'sr.', 'sr ', 'staff', 'principal', 'director',
+  'senior', 'sr', 'staff', 'principal', 'director',
   'head of', 'chief', 'vp', 'vice president',
 
   // Management & lead roles - too high salary bracket
@@ -107,6 +108,9 @@ function parseEnvNumber(key, defaultVal) {
   return Number.isFinite(n) ? n : defaultVal;
 }
 
+// Number of consecutive failed cycles before sending a source problem alert
+const SOURCE_FAILURE_THRESHOLD = Math.max(1, parseEnvNumber('SOURCE_FAILURE_THRESHOLD', 3));
+
 // Fetch with retries + exponential backoff on rate-limit / bot-block (429/403)
 async function fetchWithRetry(url, { timeout = 15000, extraHeaders = {}, retries = 1 } = {}) {
   const headers = {
@@ -146,6 +150,23 @@ try {
 } catch (err) {
   console.error('⚠️ Failed to read seen_jobs.json, starting fresh:', err.message);
   seenJobs = [];
+}
+
+// Load source health state (failure counters across cycles)
+let health = { sources: {}, allEmptyCycles: 0 };
+try {
+  if (fs.existsSync(HEALTH_FILE)) {
+    const parsed = JSON.parse(fs.readFileSync(HEALTH_FILE, 'utf-8'));
+    if (parsed && typeof parsed === 'object') {
+      health = {
+        sources: parsed.sources && typeof parsed.sources === 'object' ? parsed.sources : {},
+        allEmptyCycles: Number.isFinite(parsed.allEmptyCycles) ? parsed.allEmptyCycles : 0,
+      };
+    }
+  }
+} catch (err) {
+  console.error('⚠️ Failed to read source_health.json, starting fresh:', err.message);
+  health = { sources: {}, allEmptyCycles: 0 };
 }
 
 // ==========================================
@@ -202,15 +223,32 @@ function parseSalaryToMonthlyUSD(salaryText) {
   return amount;
 }
 
+// Find a salary mention that has an explicit label (e.g. "Salary: $2500 per month").
+// Ignores random numbers in descriptions like years or team size.
+function extractSalaryFromText(text) {
+  if (!text) return null;
+  const match = String(text).match(
+    /\b(?:salary|compensation|pay\s+range)\b\s*(?:range\s*)?[:=\-–]?\s*([^\n.;]{2,60})/i
+  );
+  if (!match) return null;
+  const value = match[1];
+  if (!/\d/.test(value)) return null;
+  if (!/(\$|usd|egp|eur|gbp|£|€|per\s+(month|year|hour)|monthly|annual|\/month|\/year|\/hour)/i.test(value)) {
+    return null;
+  }
+  return value;
+}
+
 // Check if job meets minimum salary requirement
 function meetsSalaryRequirement(job) {
   // If no minimum set, everyone passes
   if (MIN_MONTHLY_SALARY_USD === 0) return true;
 
-  // Check various salary fields for an explicit salary
+  // Check structured salary and a labeled salary line in the description.
+  // Never scan raw description numbers (years, team size) as salary.
   const salaryFields = [
     job.salary,
-    job.description
+    extractSalaryFromText(job.description),
   ];
 
   let foundExplicitSalary = false;
@@ -307,23 +345,169 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
-// Match job title and tags against target criteria
-function isMatchingJob(title, extraText = '') {
-  const combined = `${title} ${extraText}`.toLowerCase();
-  const titleLower = title.toLowerCase();
+// Escape special characters for use inside a RegExp
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-  const hasExcluded = EXCLUDE_KEYWORDS.some((badWord) => titleLower.includes(badWord));
+// Whole-word / whole-phrase match (avoid "react" matching "reactive", "jr" matching inside a word)
+function containsWord(text, phrase) {
+  const cleaned = String(phrase || '').trim().toLowerCase();
+  if (!cleaned) return false;
+  const pattern = new RegExp(`(?<![a-z0-9])${escapeRegExp(cleaned)}(?![a-z0-9])`, 'i');
+  return pattern.test(text);
+}
+
+// Remove HTML tags and decode common entities, collapse whitespace
+function stripHtml(text) {
+  if (!text) return '';
+  return String(text)
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Cut text to a maximum length and add an ellipsis
+function truncateText(text, max = 200) {
+  const clean = String(text || '').trim();
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - 1).trimEnd()}…`;
+}
+
+// Match job title and tags against target criteria.
+// Exclusions are checked on title + tags. Matching uses whole words/phrases.
+function isMatchingJob(title, extraText = '') {
+  const combined = `${title || ''} ${extraText || ''}`.toLowerCase();
+
+  const hasExcluded = EXCLUDE_KEYWORDS.some((badWord) => containsWord(combined, badWord));
   if (hasExcluded) return false;
 
-  const hasIncluded = INCLUDE_KEYWORDS.some((goodWord) => combined.includes(goodWord));
+  const hasIncluded = INCLUDE_KEYWORDS.some((goodWord) => containsWord(combined, goodWord));
   return hasIncluded;
+}
+
+// Generic company labels are too weak to identify a job across sources
+const GENERIC_COMPANY_NAMES = new Set([
+  'not specified',
+  'company',
+  'remote company',
+  'tech company',
+  'company on wuzzuf',
+]);
+
+// Normalize a text part for cross-source deduplication
+function normalizeDedupePart(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Secondary dedupe key: same company + same title from two sources gets one key.
+// Returns null when the company name is missing or generic.
+function jobDedupeKey(job) {
+  const company = normalizeDedupePart(job.company);
+  const title = normalizeDedupePart(job.title);
+  if (!company || !title) return null;
+  if (GENERIC_COMPANY_NAMES.has(company)) return null;
+  return `key:${company}|${title}`;
+}
+
+// Location check: reject jobs locked to countries outside Egypt/global remote
+const ELIGIBLE_LOCATION_PATTERN = /\b(worldwide|anywhere|global|international|emea|africa|middle east|mena|egypt|cairo)\b/i;
+const RESTRICTED_LOCATION_PATTERN = /\b(usa?|u\.s\.?|united states|canada|uk|united kingdom|europe|eu|germany|france|spain|poland|netherlands|australia|india|singapore|japan|brazil|latam)\b/i;
+
+// Simple description checks: on-site work, relocation, or work authorization limits
+const INELIGIBLE_TEXT_PATTERNS = [
+  /\bon-?site\b/i,
+  /\bin[- ]office\b/i,
+  /\bno remote\b/i,
+  /\bnot (a )?remote\b/i,
+  /\brelocation (is )?required\b/i,
+  /\bmust relocate\b/i,
+  /\b(us|u\.s\.|united states)[- ]?(only|based only)\b/i,
+  /\bonly (for )?(us|u\.s\.|united states|canada|uk|united kingdom|eu|europe) (residents|candidates|citizens|based)\b/i,
+  /\bmust (be )?(based|located|reside|live) in (the )?(us|u\.s\.|united states|canada|uk|united kingdom|eu|europe)\b/i,
+  /\bmust have (the )?right to work in\b/i,
+  /\bright to work in (the )?(us|u\.s\.|united states|uk|eu|europe|canada)\b/i,
+  /\bauthorized to work in (the )?(us|u\.s\.|united states|uk|eu|europe|canada)\b/i,
+  /\b(us|u\.s\.|united states|uk|eu|europe) (work authorization|work permit)\b/i,
+];
+
+// Check whether a job fits the candidate: Egypt or worldwide remote, no on-site,
+// no mandatory work authorization in another country.
+function isEligibleJob(job) {
+  const location = String(job.location || '');
+  if (!ELIGIBLE_LOCATION_PATTERN.test(location) && RESTRICTED_LOCATION_PATTERN.test(location)) {
+    return false;
+  }
+  const text = `${job.title || ''}\n${stripHtml(job.description || '')}`.slice(0, 5000);
+  if (INELIGIBLE_TEXT_PATTERNS.some((re) => re.test(text))) {
+    return false;
+  }
+  return true;
+}
+
+// Send a raw Telegram message (HTML parse mode). Returns true on success or dry-run.
+// Retries once on transient failure (network error, 429 or 5xx).
+async function postTelegramMessage(message) {
+  if (!BOT_TOKEN || !CHAT_ID) {
+    const firstLine = String(message).split('\n').find((l) => l.trim()) || '';
+    console.log('ℹ️ Dry-run mode (Telegram credentials missing), not sent:', firstLine);
+    return true;
+  }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await axios.post(
+        `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`,
+        {
+          chat_id: CHAT_ID,
+          text: message,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        },
+        { timeout: 10000 }
+      );
+      return true;
+    } catch (error) {
+      const status = error.response && error.response.status;
+      const canRetry = attempt === 0 && (!status || status === 429 || status >= 500);
+      if (canRetry) {
+        await sleep(1500);
+        continue;
+      }
+      console.error('❌ Failed to send Telegram message:', error.message);
+      return false;
+    }
+  }
+  return false;
+}
+
+// Send a system / health alert to Telegram
+async function sendSystemAlert(message) {
+  const sent = await postTelegramMessage(message);
+  if (sent) {
+    console.log('⚠️ System alert sent to Telegram');
+    await sleep(1200);
+  }
+  return sent;
 }
 
 // Send alert to Telegram with Priority Score
 async function sendTelegramAlert(job) {
   if (!BOT_TOKEN || !CHAT_ID) {
     console.log('ℹ️ Dry-run mode (Telegram credentials missing):', job.title, '-', job.company);
-    return;
+    return true;
   }
 
   const priorityScore = scoreJob(job);
@@ -339,56 +523,65 @@ async function sendTelegramAlert(job) {
   else if (priorityScore >= 40) badge = '🟡 MEDIUM PRIORITY';
   else badge = '🟢 LOW PRIORITY';
 
+  // Extra details when the source provides them
+  const details = [];
+  if (job.salary) {
+    details.push(`💰 <b>Salary:</b> ${escapeHtml(truncateText(stripHtml(job.salary), 80))}`);
+  }
+  if (job.tags) {
+    details.push(`🏷️ <b>Tags:</b> ${escapeHtml(truncateText(stripHtml(job.tags), 120))}`);
+  }
+  if (job.description) {
+    const summary = truncateText(stripHtml(job.description), 200);
+    if (summary) details.push(`📝 <b>Summary:</b> ${escapeHtml(summary)}`);
+  }
+
   const message =
     `${badge}\n\n` +
     `🚀 <b>New Job Opportunity (${escapeHtml(job.source)})</b>\n\n` +
     `💼 <b>Role:</b> ${title}\n` +
     `🏢 <b>Company:</b> ${company}\n` +
-    `📍 <b>Location / Type:</b> ${location}\n\n` +
-    `🎯 <b>Priority Score:</b> ${priorityScore}/100` +
+    `📍 <b>Location / Type:</b> ${location}\n` +
+    (details.length ? `${details.join('\n')}\n` : '') +
+    `\n🎯 <b>Priority Score:</b> ${priorityScore}/100` +
     (link ? `\n\n<a href="${link}">Apply Directly</a>` : '');
 
-  // Retry once on transient failure (network error or Telegram 429)
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await axios.post(
-        `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`,
-        {
-          chat_id: CHAT_ID,
-          text: message,
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        },
-        { timeout: 10000 }
-      );
-      console.log(`✅ Sent [Score:${priorityScore}]: [${job.source}] ${job.title} @ ${job.company}`);
-      await sleep(1200);
-      return true;
-    } catch (error) {
-      const status = error.response && error.response.status;
-      const canRetry = attempt === 0 && (!status || status === 429 || status >= 500);
-      if (canRetry) {
-        await sleep(1500);
-        continue;
-      }
-      console.error(`❌ Failed to send Telegram alert (${job.title}):`, error.message);
-      return false;
-    }
+  const sent = await postTelegramMessage(message);
+  if (sent) {
+    console.log(`✅ Sent [Score:${priorityScore}]: [${job.source}] ${job.title} @ ${job.company}`);
+    await sleep(1200);
+  } else {
+    console.error(`❌ Failed to send Telegram alert (${job.title})`);
   }
-  return false;
+  return sent;
 }
 
 // Deduplicate and process new job
 async function processNewJob(job) {
   if (!job.id || !job.title || !job.link) return;
+  const dedupeKey = jobDedupeKey(job);
   if (seenJobs.includes(job.id)) return;
+  if (dedupeKey && seenJobs.includes(dedupeKey)) return;
   if (!isMatchingJob(job.title, job.tags || '')) return;
+
+  // Mark the job as processed so it is not evaluated again next cycle
+  const markSeen = () => {
+    seenJobs.push(job.id);
+    if (dedupeKey) seenJobs.push(dedupeKey);
+  };
+
+  // Eligibility filter: skip on-site roles and jobs limited to other countries
+  if (!isEligibleJob(job)) {
+    console.log(`🚫 Skipped (not eligible: on-site or location/work authorization): [${job.source}] ${job.title}`);
+    markSeen();
+    return;
+  }
 
   // Salary filter: only reject when the job states a salary below your minimum.
   // Most postings don't state one, so we let those through (the priority score ranks them).
   if (!meetsSalaryRequirement(job)) {
     console.log(`💰 Skipped (salary below ${MIN_MONTHLY_SALARY_USD}$): [${job.source}] ${job.title}`);
-    seenJobs.push(job.id);
+    markSeen();
     return;
   }
 
@@ -399,7 +592,7 @@ async function processNewJob(job) {
   // This reduces noise and focuses on good opportunities
   if (job.priorityScore < MIN_PRIORITY_SCORE) {
     console.log(`ℹ️ Skipped (low priority ${job.priorityScore}): [${job.source}] ${job.title} @ ${job.company}`);
-    seenJobs.push(job.id);
+    markSeen();
     return;
   }
 
@@ -408,7 +601,7 @@ async function processNewJob(job) {
   const sent = await sendTelegramAlert(job);
   if (sent) {
     jobsAlerted++;
-    seenJobs.push(job.id);
+    markSeen();
   } else {
     console.error(`⚠️ Alert not sent, will retry next cycle: [${job.source}] ${job.title}`);
   }
@@ -425,59 +618,64 @@ function sleep(ms) {
 // ==========================================
 async function fetchStackOverflowJobs() {
   console.log('🔍 Checking StackOverflow Jobs (RSS)...');
-  try {
-    const feeds = [
-      'https://stackoverflow.com/jobs/feed?q=react',
-      'https://stackoverflow.com/jobs/feed?q=javascript',
-      'https://stackoverflow.com/jobs/feed?q=typescript',
-      'https://stackoverflow.com/jobs/feed?q=fullstack',
-      'https://stackoverflow.com/jobs/feed?q=remote',
-    ];
+  const feeds = [
+    'https://stackoverflow.com/jobs/feed?q=react',
+    'https://stackoverflow.com/jobs/feed?q=javascript',
+    'https://stackoverflow.com/jobs/feed?q=typescript',
+    'https://stackoverflow.com/jobs/feed?q=fullstack',
+    'https://stackoverflow.com/jobs/feed?q=remote',
+  ];
+  let found = 0;
+  let lastError = null;
 
-    for (const feedUrl of feeds) {
-      try {
-        const { data } = await fetchWithRetry(feedUrl, { timeout: 15000, retries: 2 });
+  for (const feedUrl of feeds) {
+    try {
+      const { data } = await fetchWithRetry(feedUrl, { timeout: 15000, retries: 2 });
 
-        const $ = cheerio.load(data);
-        const items = $('item').toArray();
+      const $ = cheerio.load(data);
+      const items = $('item').toArray();
 
-        for (const el of items) {
-          const title = $(el).find('title').text().trim();
-          const link = $(el).find('link').text().trim();
-          const companyMatch = $(el).find('author').text().trim();
-          const company = companyMatch || 'Company';
-          const location =
-            $(el).find('span.location').text().trim() ||
-            $(el).find('location').text().trim() ||
-            $(el).find('region').text().trim() ||
-            'Remote';
-          const tags = $(el)
-            .find('category')
-            .toArray()
-            .map((c) => $(c).text().trim())
-            .filter(Boolean)
-            .join(' ');
+      for (const el of items) {
+        const title = $(el).find('title').text().trim();
+        const link = $(el).find('link').text().trim();
+        const companyMatch = $(el).find('author').text().trim();
+        const company = companyMatch || 'Company';
+        const location =
+          $(el).find('span.location').text().trim() ||
+          $(el).find('location').text().trim() ||
+          $(el).find('region').text().trim() ||
+          'Remote';
+        const tags = $(el)
+          .find('category')
+          .toArray()
+          .map((c) => $(c).text().trim())
+          .filter(Boolean)
+          .join(' ');
+        const description = stripHtml($(el).find('description').text());
 
-          if (link && title) {
-            await processNewJob({
-              id: link,
-              source: 'StackOverflow',
-              title,
-              company,
-              location,
-              link,
-              tags,
-            });
-          }
+        if (link && title) {
+          found++;
+          await processNewJob({
+            id: link,
+            source: 'StackOverflow',
+            title,
+            company,
+            location,
+            link,
+            tags,
+            description,
+          });
         }
-        await sleep(500);
-      } catch (feedErr) {
-        // Continue with other feeds
       }
+      await sleep(500);
+    } catch (feedErr) {
+      lastError = feedErr.message;
+      console.error('⚠️ StackOverflow feed error:', feedErr.message);
     }
-  } catch (err) {
-    console.error('⚠️ StackOverflow Jobs error:', err.message);
   }
+
+  if (found === 0 && lastError) throw new Error(lastError);
+  return found;
 }
 
 // ==========================================
@@ -493,6 +691,8 @@ async function fetchLinkedInJobs() {
     'Node.js Developer',
     'AI Automation Engineer'
   ];
+  let found = 0;
+  let lastError = null;
 
   for (const query of searchQueries) {
     try {
@@ -513,6 +713,7 @@ async function fetchLinkedInJobs() {
         const location = $(el).find('span.job-search-card__location').text().trim() || 'Egypt';
 
         if (cleanLink && title) {
+          found++;
           await processNewJob({
             id: cleanLink,
             source: 'LinkedIn',
@@ -525,9 +726,13 @@ async function fetchLinkedInJobs() {
       }
       await sleep(1500 + Math.random() * 1000);
     } catch (err) {
+      lastError = err.message;
       console.error(`⚠️ Temporary LinkedIn error (${query}):`, err.message);
     }
   }
+
+  if (found === 0 && lastError) throw new Error(lastError);
+  return found;
 }
 
 // ==========================================
@@ -541,6 +746,8 @@ async function fetchWuzzufJobs() {
     'https://wuzzuf.net/search/jobs/?q=full%20stack&a=hpb',
     'https://wuzzuf.net/search/jobs/?q=javascript&a=hpb'
   ];
+  let found = 0;
+  let lastError = null;
 
   for (const url of wuzzufUrls) {
     try {
@@ -563,6 +770,7 @@ async function fetchWuzzufJobs() {
         const workType = $(el).find('span.css-1ve4b75').text().trim();
 
         if (fullLink && title) {
+          found++;
           await processNewJob({
             id: fullLink,
             source: 'Wuzzuf',
@@ -575,9 +783,13 @@ async function fetchWuzzufJobs() {
       }
       await sleep(800);
     } catch (err) {
+      lastError = err.message;
       console.error('⚠️ Temporary Wuzzuf error:', err.message);
     }
   }
+
+  if (found === 0 && lastError) throw new Error(lastError);
+  return found;
 }
 
 // ==========================================
@@ -585,34 +797,41 @@ async function fetchWuzzufJobs() {
 // ==========================================
 async function fetchRemoteOKJobs() {
   console.log('🔍 Checking RemoteOK API...');
-  try {
-    const { data } = await fetchWithRetry('https://remoteok.com/api', {
-      timeout: 15000,
-      retries: 1,
-      extraHeaders: { Accept: 'application/json' },
-    });
+  const { data } = await fetchWithRetry('https://remoteok.com/api', {
+    timeout: 15000,
+    retries: 1,
+    extraHeaders: { Accept: 'application/json' },
+  });
 
-    if (!Array.isArray(data)) return;
+  if (!Array.isArray(data)) throw new Error('unexpected API response');
 
-    const jobs = data.slice(1, 40);
+  const jobs = data.slice(1, 40);
+  let found = 0;
 
-    for (const item of jobs) {
-      if (!item.id || !item.position || !item.url) continue;
-      const tagsText = Array.isArray(item.tags) ? item.tags.join(' ') : '';
-
-      await processNewJob({
-        id: `remoteok_${item.id}`,
-        source: 'RemoteOK',
-        title: item.position,
-        company: item.company || 'Remote Company',
-        location: item.location ? `Remote (${item.location})` : 'Remote (Worldwide)',
-        link: item.url,
-        tags: tagsText,
-      });
+  for (const item of jobs) {
+    if (!item.id || !item.position || !item.url) continue;
+    found++;
+    const tagsText = Array.isArray(item.tags) ? item.tags.join(' ') : '';
+    let salary = '';
+    if (item.salary_max) {
+      salary = `$${item.salary_min || item.salary_max}-$${item.salary_max} per year`;
+    } else if (item.salary_min) {
+      salary = `$${item.salary_min} per year`;
     }
-  } catch (err) {
-    console.error('⚠️ Temporary RemoteOK error:', err.message);
+
+    await processNewJob({
+      id: `remoteok_${item.id}`,
+      source: 'RemoteOK',
+      title: item.position,
+      company: item.company || 'Remote Company',
+      location: item.location ? `Remote (${item.location})` : 'Remote (Worldwide)',
+      link: item.url,
+      tags: tagsText,
+      salary,
+      description: stripHtml(item.description || ''),
+    });
   }
+  return found;
 }
 
 // ==========================================
@@ -620,32 +839,179 @@ async function fetchRemoteOKJobs() {
 // ==========================================
 async function fetchArbeitnowJobs() {
   console.log('🔍 Checking Arbeitnow API...');
-  try {
-    const { data } = await fetchWithRetry('https://www.arbeitnow.com/api/job-board-api', {
-      timeout: 15000,
-      retries: 1,
+  const { data } = await fetchWithRetry('https://www.arbeitnow.com/api/job-board-api', {
+    timeout: 15000,
+    retries: 1,
+  });
+
+  if (!data || !Array.isArray(data.data)) throw new Error('unexpected API response');
+
+  const recentJobs = data.data.slice(0, 40);
+  let found = 0;
+  for (const item of recentJobs) {
+    if (!item.title || !item.url || !item.slug) continue;
+    found++;
+    if (!item.remote) continue;
+
+    const tagsText = Array.isArray(item.tags) ? item.tags.join(' ') : '';
+    await processNewJob({
+      id: `arbeitnow_${item.slug}`,
+      source: 'Arbeitnow',
+      title: item.title,
+      company: item.company_name || 'Tech Company',
+      location: `Remote (${item.location || 'Global'})`,
+      link: item.url,
+      tags: tagsText,
+      description: stripHtml(item.description || ''),
     });
-
-    if (!data || !Array.isArray(data.data)) return;
-
-    const recentJobs = data.data.slice(0, 40);
-    for (const item of recentJobs) {
-      if (!item.remote) continue;
-
-      const tagsText = Array.isArray(item.tags) ? item.tags.join(' ') : '';
-      await processNewJob({
-        id: `arbeitnow_${item.slug}`,
-        source: 'Arbeitnow',
-        title: item.title,
-        company: item.company_name || 'Tech Company',
-        location: `Remote (${item.location || 'Global'})`,
-        link: item.url,
-        tags: tagsText,
-      });
-    }
-  } catch (err) {
-    console.error('⚠️ Temporary Arbeitnow error:', err.message);
   }
+  return found;
+}
+
+// ==========================================
+// Source 6: Remotive Public API (Global Remote Jobs)
+// ==========================================
+async function fetchRemotiveJobs() {
+  console.log('🔍 Checking Remotive API...');
+  const { data } = await fetchWithRetry('https://remotive.com/api/remote-jobs?limit=50', {
+    timeout: 15000,
+    retries: 1,
+    extraHeaders: { Accept: 'application/json' },
+  });
+
+  if (!data || !Array.isArray(data.jobs)) throw new Error('unexpected API response');
+
+  let found = 0;
+  for (const item of data.jobs) {
+    if (!item.id || !item.title || !item.url) continue;
+    found++;
+    const tagsText = [
+      ...(Array.isArray(item.tags) ? item.tags : []),
+      item.category || '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    await processNewJob({
+      id: `remotive_${item.id}`,
+      source: 'Remotive',
+      title: item.title,
+      company: item.company_name || 'Remote Company',
+      location: item.candidate_required_location
+        ? `Remote (${item.candidate_required_location})`
+        : 'Remote (Worldwide)',
+      link: item.url,
+      tags: tagsText,
+      salary: item.salary || '',
+      description: stripHtml(item.description || ''),
+    });
+  }
+  return found;
+}
+
+// ==========================================
+// Source 7: Jobicy Public API (Global Remote Jobs)
+// ==========================================
+async function fetchJobicyJobs() {
+  console.log('🔍 Checking Jobicy API...');
+  const { data } = await fetchWithRetry('https://jobicy.com/api/v2/remote-jobs?count=50', {
+    timeout: 15000,
+    retries: 1,
+    extraHeaders: { Accept: 'application/json' },
+  });
+
+  if (!data || !Array.isArray(data.jobs)) throw new Error('unexpected API response');
+
+  let found = 0;
+  for (const item of data.jobs) {
+    if (!item.id || !item.jobTitle || !item.url) continue;
+    found++;
+    const tagsText = [
+      ...(Array.isArray(item.jobIndustry) ? item.jobIndustry : []),
+      ...(Array.isArray(item.jobType) ? item.jobType : []),
+      item.jobLevel || '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    let salary = '';
+    if (item.annualSalaryMin || item.annualSalaryMax) {
+      const currency = item.salaryCurrency || 'USD';
+      salary = `${currency} ${item.annualSalaryMin || ''}-${item.annualSalaryMax || ''} per year`
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    await processNewJob({
+      id: `jobicy_${item.id}`,
+      source: 'Jobicy',
+      title: item.jobTitle,
+      company: item.companyName || 'Remote Company',
+      location: item.jobGeo ? `Remote (${item.jobGeo})` : 'Remote (Worldwide)',
+      link: item.url,
+      tags: tagsText,
+      salary,
+      description: stripHtml(item.jobDescription || item.jobExcerpt || ''),
+    });
+  }
+  return found;
+}
+
+// ==========================================
+// Source 8: Himalayas Public API (Global Remote Jobs)
+// ==========================================
+async function fetchHimalayasJobs() {
+  console.log('🔍 Checking Himalayas API...');
+  const { data } = await fetchWithRetry('https://himalayas.app/jobs/api?limit=50', {
+    timeout: 15000,
+    retries: 1,
+    extraHeaders: { Accept: 'application/json' },
+  });
+
+  if (!data || !Array.isArray(data.jobs)) throw new Error('unexpected API response');
+
+  let found = 0;
+  for (const item of data.jobs) {
+    const link = item.applicationLink || item.guid;
+    if (!item.title || !link) continue;
+    found++;
+
+    const restrictions = Array.isArray(item.locationRestrictions) ? item.locationRestrictions : [];
+    let location = 'Remote (Worldwide)';
+    if (restrictions.length > 0 && restrictions.length < 10) {
+      location = `Remote (${restrictions.slice(0, 5).join(', ')}${restrictions.length > 5 ? ', ...' : ''})`;
+    } else if (restrictions.length >= 10) {
+      location = 'Remote (Multiple countries)';
+    }
+
+    const tagsText = [
+      ...(Array.isArray(item.categories) ? item.categories : []),
+      ...(Array.isArray(item.seniority) ? item.seniority : []),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    let salary = '';
+    if (item.minSalary || item.maxSalary) {
+      const currency = item.currency || 'USD';
+      salary = `${currency} ${item.minSalary || ''}-${item.maxSalary || ''} per ${item.salaryPeriod || 'year'}`
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    await processNewJob({
+      id: `himalayas_${item.guid || link}`,
+      source: 'Himalayas',
+      title: item.title,
+      company: item.companyName || 'Remote Company',
+      location,
+      link,
+      tags: tagsText,
+      salary,
+      description: stripHtml(item.description || item.excerpt || ''),
+    });
+  }
+  return found;
 }
 
 // Persist seen_jobs.json atomically (write to .tmp then rename) so a crash
@@ -664,18 +1030,75 @@ function saveSeenJobs() {
   fs.renameSync(tmp, SEEN_FILE);
 }
 
+// ==========================================
+// SOURCE HEALTH - detect silent failures
+// ==========================================
+// Track how many cycles in a row each source failed, so the user gets a
+// Telegram warning when LinkedIn/Wuzzuf break or all sources return nothing.
+function updateSourceHealth(healthState, name, { ok, found = 0, error = null } = {}) {
+  healthState.sources = healthState.sources || {};
+  const now = new Date().toISOString();
+  const prev = healthState.sources[name] || { failures: 0 };
+
+  if (ok) {
+    healthState.sources[name] = { failures: 0, lastOk: now, lastFound: found };
+    return { failures: 0, shouldAlert: false };
+  }
+
+  const failures = (prev.failures || 0) + 1;
+  healthState.sources[name] = {
+    failures,
+    lastOk: prev.lastOk || null,
+    lastFound: found,
+    lastError: error || 'no jobs returned',
+    lastFailure: now,
+  };
+  // Alert once when the failure streak reaches the threshold
+  return { failures, shouldAlert: failures === SOURCE_FAILURE_THRESHOLD };
+}
+
+function updateCycleHealth(healthState, totalFound) {
+  if (totalFound > 0) {
+    healthState.allEmptyCycles = 0;
+    return false;
+  }
+  healthState.allEmptyCycles = (healthState.allEmptyCycles || 0) + 1;
+  return healthState.allEmptyCycles === SOURCE_FAILURE_THRESHOLD;
+}
+
+function saveHealth() {
+  try {
+    const tmp = `${HEALTH_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(health, null, 2), 'utf-8');
+    fs.renameSync(tmp, HEALTH_FILE);
+  } catch (err) {
+    console.error('⚠️ Could not save source_health.json:', err.message);
+  }
+}
+
 // Run a single source with full isolation: one source failing must never
-// stop the others. Saves seen_jobs after every source so progress is durable.
+// stop the others. Saves seen_jobs and health after every source.
 async function runSource(name, fn) {
   const before = new Set(seenJobs);
+  let found = 0;
+  let error = null;
   try {
-    await fn();
+    found = (await fn()) || 0;
+    if (found === 0) error = 'no jobs returned';
   } catch (err) {
+    error = err.message;
     console.error(`⚠️ [${name}] source failed:`, err.message);
   }
+
   await saveSeenJobs();
   const added = seenJobs.filter((id) => !before.has(id)).length;
-  console.log(`   [${name}] +${added} new seen jobs (running total ${seenJobs.length})`);
+  console.log(
+    `   [${name}] ${error ? 'FAILED' : 'OK'} (${found} jobs from source), +${added} new seen records (total ${seenJobs.length})`
+  );
+
+  const healthResult = updateSourceHealth(health, name, { ok: !error, found, error });
+  saveHealth();
+  return { found, error, failures: healthResult.failures, shouldAlert: healthResult.shouldAlert };
 }
 
 // Pure helpers exported for unit testing (index.test.js)
@@ -686,6 +1109,14 @@ export {
   parseSalaryToMonthlyUSD,
   escapeHtml,
   trimSeenJobs,
+  containsWord,
+  stripHtml,
+  truncateText,
+  jobDedupeKey,
+  isEligibleJob,
+  extractSalaryFromText,
+  updateSourceHealth,
+  updateCycleHealth,
 };
 
 // ==========================================
@@ -698,13 +1129,38 @@ async function main() {
   const sources = [
     ['RemoteOK API', fetchRemoteOKJobs],
     ['Arbeitnow API', fetchArbeitnowJobs],
+    ['Remotive API', fetchRemotiveJobs],
+    ['Jobicy API', fetchJobicyJobs],
+    ['Himalayas API', fetchHimalayasJobs],
     ['StackOverflow RSS', fetchStackOverflowJobs],
     ['LinkedIn (Egypt)', fetchLinkedInJobs],
     ['Wuzzuf (Egypt)', fetchWuzzufJobs],
   ];
 
+  let totalFound = 0;
   for (const [name, fn] of sources) {
-    await runSource(name, fn);
+    const result = await runSource(name, fn);
+    totalFound += result.found;
+
+    if (result.shouldAlert) {
+      await sendSystemAlert(
+        `⚠️ <b>Job source problem</b>\n\n` +
+          `<b>Source:</b> ${escapeHtml(name)}\n` +
+          `<b>Failed cycles in a row:</b> ${result.failures}\n` +
+          `<b>Last error:</b> ${escapeHtml(result.error || 'no jobs returned')}\n\n` +
+          `Check the GitHub Actions logs.`
+      );
+    }
+  }
+
+  const allEmpty = updateCycleHealth(health, totalFound);
+  saveHealth();
+  if (allEmpty) {
+    await sendSystemAlert(
+      `⚠️ <b>All job sources failed</b>\n\n` +
+        `No source returned any jobs for ${health.allEmptyCycles} cycles in a row.\n` +
+        `Check the GitHub Actions logs.`
+    );
   }
 
   console.log(
@@ -722,5 +1178,6 @@ if (isMain && process.env.NODE_ENV !== 'test') {
     } catch (saveErr) {
       console.error('⚠️ Could not save seen_jobs.json after error:', saveErr.message);
     }
+    saveHealth();
   });
 }
