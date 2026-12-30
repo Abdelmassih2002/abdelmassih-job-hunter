@@ -7,7 +7,7 @@ Key files in abdelmassih-job-hunter:
    - LinkedIn (with rate-limit handling)
    - Wuzzuf (with bot-block handling)
 
-   Filters: INCLUDE_KEYWORDS / EXCLUDE_KEYWORDS, salary filter (MIN_MONTHLY_SALARY_USD = 1500), priority scoring (0-100).
+   Filters: INCLUDE_KEYWORDS / EXCLUDE_KEYWORDS, salary filter (MIN_MONTHLY_SALARY_USD = 600), priority scoring (0-100).
    Sends Telegram alerts via HTML parse_mode with priority badges.
    Deduplicates using seen_jobs.json.
 

@@ -12,7 +12,7 @@ Automated job scraper fetching 5 sources (RemoteOK, Arbeitnow, StackOverflow RSS
    - Wuzzuf (scraping with bot-block handling, 403 errors ignored gracefully)
 2. Each job passes through:
    - **Keyword filter** (`INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` at top of `index.js`)
-   - **Salary filter** (`MIN_MONTHLY_SALARY_USD = 1500`, via `meetsSalaryRequirement()`)
+   - **Salary filter** (`MIN_MONTHLY_SALARY_USD = 600`, via `meetsSalaryRequirement()`)
    - **Priority score** (0-100, via `scoreJob()` — core keywords, junior/remote/salary/fast-hire/Company bonuses)
 3. Matching jobs are sent to Telegram via `sendTelegramAlert()` (HTML parse_mode, priority badges: EXTREME/HIGH/MEDIUM/LOW)
 4. `seen_jobs.json` tracks deduplication; the GitHub Actions workflow commits updates with `[skip ci]` to avoid infinite loops.

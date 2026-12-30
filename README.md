@@ -53,6 +53,12 @@ Run the unit tests with:
 npm test
 ```
 
+Send one test message to Telegram (uses the same sender as job alerts, does not fetch jobs or change state files):
+
+```bash
+npm run test-telegram
+```
+
 ## Optional environment overrides
 
 - `MIN_MONTHLY_SALARY_USD` — minimum monthly salary in USD (default `600`; yearly equals `7200`; `0` disables the filter for USD)

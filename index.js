@@ -1179,16 +1179,45 @@ async function main() {
   );
 }
 
+// Send one test message with the same Telegram sender used for job alerts.
+// Does not fetch jobs and does not change state files.
+async function runTelegramTest() {
+  if (!BOT_TOKEN || !CHAT_ID) {
+    console.error('❌ TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is missing. Check your .env file.');
+    process.exitCode = 1;
+    return;
+  }
+  console.log('📨 Sending test message to Telegram...');
+  const sent = await postTelegramMessage(
+    `✅ <b>Test message</b>\n\n` +
+      `The job hunter bot can send messages to this chat.\n` +
+      `Time: ${new Date().toISOString()}`
+  );
+  if (sent) {
+    console.log('✅ Test message sent. Check your Telegram chat.');
+  } else {
+    console.error('❌ Could not send the test message. Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.');
+    process.exitCode = 1;
+  }
+}
+
 // Only run the scraper when executed directly (node index.js), not when imported by tests
 const isMain = Boolean(process.argv[1] && process.argv[1].toLowerCase().endsWith('index.js'));
 if (isMain && process.env.NODE_ENV !== 'test') {
-  main().catch((err) => {
-    console.error('💥 Unhandled error in job search cycle:', err.message);
-    try {
-      saveSeenJobs();
-    } catch (saveErr) {
-      console.error('⚠️ Could not save seen_jobs.json after error:', saveErr.message);
-    }
-    saveHealth();
-  });
+  if (process.argv.includes('--test-telegram')) {
+    runTelegramTest().catch((err) => {
+      console.error('💥 Telegram test failed:', err.message);
+      process.exitCode = 1;
+    });
+  } else {
+    main().catch((err) => {
+      console.error('💥 Unhandled error in job search cycle:', err.message);
+      try {
+        saveSeenJobs();
+      } catch (saveErr) {
+        console.error('⚠️ Could not save seen_jobs.json after error:', saveErr.message);
+      }
+      saveHealth();
+    });
+  }
 }
