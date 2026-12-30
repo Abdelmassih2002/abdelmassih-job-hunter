@@ -1,4 +1,49 @@
 {
-  "sources": {},
+  "sources": {
+    "RemoteOK API": {
+      "failures": 0,
+      "lastOk": "2026-12-30T19:59:06.213Z",
+      "lastFound": 39
+    },
+    "Arbeitnow API": {
+      "failures": 0,
+      "lastOk": "2026-12-30T19:59:07.025Z",
+      "lastFound": 40
+    },
+    "Remotive API": {
+      "failures": 0,
+      "lastOk": "2026-12-30T19:59:09.098Z",
+      "lastFound": 10
+    },
+    "Jobicy API": {
+      "failures": 0,
+      "lastOk": "2026-12-30T19:59:09.571Z",
+      "lastFound": 50
+    },
+    "Himalayas API": {
+      "failures": 0,
+      "lastOk": "2026-12-30T19:59:09.794Z",
+      "lastFound": 20
+    },
+    "StackOverflow RSS": {
+      "failures": 1,
+      "lastOk": null,
+      "lastFound": 0,
+      "lastError": "Request failed with status code 403",
+      "lastFailure": "2026-12-30T19:59:36.134Z"
+    },
+    "LinkedIn (Egypt)": {
+      "failures": 0,
+      "lastOk": "2026-12-30T19:59:53.668Z",
+      "lastFound": 3
+    },
+    "Wuzzuf (Egypt)": {
+      "failures": 1,
+      "lastOk": null,
+      "lastFound": 0,
+      "lastError": "Request failed with status code 403",
+      "lastFailure": "2026-12-30T20:00:16.356Z"
+    }
+  },
   "allEmptyCycles": 0
 }
