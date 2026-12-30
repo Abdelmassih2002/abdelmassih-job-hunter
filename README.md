@@ -17,6 +17,18 @@ npm start
 
 Without `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars it runs in **dry-run mode**: it fetches all sources and prints what it *would* send, without posting to Telegram.
 
+Run the unit tests with:
+
+```bash
+npm test
+```
+
+## Optional environment overrides
+
+- `MIN_MONTHLY_SALARY_USD` — minimum monthly salary in USD (default `1500`; `0` disables the filter)
+- `MIN_PRIORITY_SCORE` — minimum priority score needed to send an alert (default `30`, range 0–100)
+- `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` — comma-separated keyword lists that replace the defaults in `index.js`
+
 ## Setup on GitHub
 
 1. **Telegram bot**: message `@BotFather` → `/newbot` → copy the HTTP API token.

@@ -27,7 +27,7 @@ const MAX_SEEN_ITEMS = 500;
 
 // 1. Target Keywords (Tailored to your stack)
 // FAST TRACK KEYWORDS - Priority for quick job matching
-const INCLUDE_KEYWORDS = [
+const DEFAULT_INCLUDE_KEYWORDS = [
   // Primary - what you want
   'frontend', 'react', 'next.js', 'nextjs', 'fullstack', 'full-stack',
   'typescript', 'javascript', 'ai automation', 'ai agent',
@@ -45,9 +45,12 @@ const INCLUDE_KEYWORDS = [
   'hiring fast', 'immediate start', 'join our team'
 ];
 
+// Override via INCLUDE_KEYWORDS env var (comma-separated), e.g. from .env / GitHub secrets
+const INCLUDE_KEYWORDS = parseEnvList('INCLUDE_KEYWORDS', DEFAULT_INCLUDE_KEYWORDS);
+
 // 2. Strict Exclusion List (Seniority & Unwanted Roles)
 // EXCLUDE_KEYWORDS - filter OUT to find Junior/Entry-level FAST
-const EXCLUDE_KEYWORDS = [
+const DEFAULT_EXCLUDE_KEYWORDS = [
   // Too senior - skip these entirely
   'senior', 'sr.', 'sr ', 'staff', 'principal', 'director',
   'head of', 'chief', 'vp', 'vice president',
@@ -67,14 +70,73 @@ const EXCLUDE_KEYWORDS = [
   'architect'
 ];
 
+// Override via EXCLUDE_KEYWORDS env var (comma-separated)
+const EXCLUDE_KEYWORDS = parseEnvList('EXCLUDE_KEYWORDS', DEFAULT_EXCLUDE_KEYWORDS);
+
 const HTTP_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
+// Rotating User-Agents to reduce bot-block (LinkedIn/Wuzzuf) and rate-limit (429) hits
+const USER_AGENTS = [
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) Gecko/20100101 Firefox/124.0',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+];
+
+function randomUserAgent() {
+  return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
+}
+
+// Parse a comma-separated env list, falling back to a default array
+function parseEnvList(key, defaultList) {
+  const raw = process.env[key];
+  if (!raw) return defaultList;
+  return raw.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+// Parse a numeric env value, falling back to a default number
+function parseEnvNumber(key, defaultVal) {
+  const raw = process.env[key];
+  if (raw === undefined || raw === '') return defaultVal;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : defaultVal;
+}
+
+// Fetch with retries + exponential backoff on rate-limit / bot-block (429/403)
+async function fetchWithRetry(url, { timeout = 15000, extraHeaders = {}, retries = 1 } = {}) {
+  const headers = {
+    ...HTTP_HEADERS,
+    'User-Agent': randomUserAgent(),
+    ...extraHeaders,
+  };
+  let lastErr;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const res = await axios.get(url, { headers, timeout });
+      return res;
+    } catch (err) {
+      lastErr = err;
+      const status = err.response && err.response.status;
+      const isRateLimited = status === 429 || status === 403;
+      if (i < retries && isRateLimited) {
+        const backoff = Math.min(1000 * Math.pow(2, i) + Math.random() * 1000, 20000);
+        await sleep(backoff);
+        continue;
+      }
+      break;
+    }
+  }
+  throw lastErr;
+}
+
 // Load previously seen jobs
 let seenJobs = [];
+let jobsAlerted = 0; // counter for this cycle (Telegram alerts sent / would-send)
 try {
   if (fs.existsSync(SEEN_FILE)) {
     const raw = fs.readFileSync(SEEN_FILE, 'utf-8');
@@ -91,46 +153,53 @@ try {
 // ==========================================
 // Minimum salary in USD per month to accept a job
 // Set to 0 if you're flexible (recommended for juniors starting)
-const MIN_MONTHLY_SALARY_USD = 1500;
+// Override via MIN_MONTHLY_SALARY_USD env var
+const MIN_MONTHLY_SALARY_USD = parseEnvNumber('MIN_MONTHLY_SALARY_USD', 1500);
+
+// Minimum priority score needed to send a Telegram alert
+const MIN_PRIORITY_SCORE = parseEnvNumber('MIN_PRIORITY_SCORE', 30);
+
+// Approximate EGP per USD for salary text given in Egyptian pounds
+const EGP_PER_USD = 50;
 
 // Convert salary string to monthly USD (rough estimation)
-// Returns null if cannot parse
+// Understands monthly / annual / hourly periods, ranges, "k" suffixes and EGP.
+// Returns null if no number can be parsed.
 function parseSalaryToMonthlyUSD(salaryText) {
   if (!salaryText) return null;
 
-  const text = salaryText.toLowerCase();
+  const text = String(salaryText).toLowerCase();
 
-  // If already in USD and monthly
-  if (text.includes('usd') || text.includes('$')) {
-    // Try to extract number
-    const match = text.match(/[\d,]+/);
-    if (match) {
-      const amount = parseFloat(match[0].replace(/,/g, ''));
-      return amount;
-    }
+  const numbers = [...text.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k\b)?/g)]
+    .map((m) => {
+      const n = parseFloat(m[1].replace(/,/g, ''));
+      return m[2] ? n * 1000 : n;
+    })
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+  if (numbers.length === 0) return null;
+
+  // For a range (e.g. "$1000 - $2000"), use the top of the range
+  let amount = Math.max(...numbers);
+
+  // Convert to monthly based on the period stated in the text
+  if (/(\/|per\s*)(hour|hr|h\b)/.test(text) || text.includes('hourly')) {
+    amount *= 160; // ~40 hours per week
+  } else if (/(annual|year|yr|annum)/.test(text)) {
+    amount /= 12;
+  } else if (/(month|monthly)/.test(text)) {
+    // already monthly
+  } else if (amount >= 20000) {
+    // Large bare number (e.g. "60000") is most likely an annual salary
+    amount /= 12;
   }
 
-  // Common patterns - rough conversion to monthly USD
-  // Assume annual salary, convert to monthly, approximate USD
-  const annualMatch = text.match(/[\d,]+/g);
-  if (annualMatch) {
-    // Take the largest number as approximate annual salary
-    const numbers = annualMatch.map(m => parseFloat(m.replace(/,/g, '')));
-    const maxAnnual = Math.max(...numbers, 0);
-    // Rough: assume 12 months, convert EGP to USD approx rate 31 EGP/USD (Egypt focus)
-    // For remote jobs, often stated in USD directly
-    if (maxAnnual > 0) {
-      // Estimate monthly: if text suggests monthly, divide by 1; if annual, divide by 12
-      const monthlyEstimate = maxAnnual / 12;
-      // If it's already monthly text contains "monthly" or "per month"
-      if (text.includes('monthly') || text.includes('per month')) {
-        return maxAnnual; // Already monthly
-      }
-      return monthlyEstimate;
-    }
+  // Currency conversion
+  if (/\begp\b|£/.test(text)) {
+    amount /= EGP_PER_USD;
   }
 
-  return null;
+  return amount;
 }
 
 // Check if job meets minimum salary requirement
@@ -138,27 +207,39 @@ function meetsSalaryRequirement(job) {
   // If no minimum set, everyone passes
   if (MIN_MONTHLY_SALARY_USD === 0) return true;
 
-  // Check various salary fields
+  // Check various salary fields for an explicit salary
   const salaryFields = [
     job.salary,
-    job.location
+    job.description
   ];
 
+  let foundExplicitSalary = false;
   for (const field of salaryFields) {
     const parsed = parseSalaryToMonthlyUSD(field || '');
-    if (parsed !== null && parsed >= MIN_MONTHLY_SALARY_USD) {
-      return true;
+    if (parsed !== null) {
+      foundExplicitSalary = true;
+      // An explicit salary that meets the minimum → pass
+      if (parsed >= MIN_MONTHLY_SALARY_USD) {
+        return true;
+      }
     }
   }
 
-  // Also check company known for good salaries
-  const highSalaryCompanies = ['google', 'amazon', 'microsoft', 'meta', 'apple', 'meta'];
-  const companyLower = (job.company || '').toLowerCase();
-  if (highSalaryCompanies.some(c => companyLower.includes(c))) {
-    return true; // Assume good salary for major tech companies
+  // If the job states an explicit salary but it's below the minimum → reject
+  if (foundExplicitSalary) {
+    return false;
   }
 
-  return false;
+  // No explicit salary stated → don't reject; let the priority score decide.
+  // (Most postings don't list a salary, especially for junior/remote roles.)
+  // Major tech companies are assumed to pay well → pass.
+  const highSalaryCompanies = ['google', 'amazon', 'microsoft', 'meta', 'apple'];
+  const companyLower = (job.company || '').toLowerCase();
+  if (highSalaryCompanies.some((c) => companyLower.includes(c))) {
+    return true;
+  }
+
+  return true;
 }
 
 // ==========================================
@@ -249,7 +330,7 @@ async function sendTelegramAlert(job) {
   const title = escapeHtml(job.title);
   const company = escapeHtml(job.company);
   const location = escapeHtml(job.location);
-  const link = job.link;
+  const link = /^https?:\/\//i.test(job.link || '') ? escapeHtml(job.link) : '';
 
   // Determine priority badge
   let badge = '';
@@ -264,25 +345,37 @@ async function sendTelegramAlert(job) {
     `💼 <b>Role:</b> ${title}\n` +
     `🏢 <b>Company:</b> ${company}\n` +
     `📍 <b>Location / Type:</b> ${location}\n\n` +
-    `🎯 <b>Priority Score:</b> ${priorityScore}/100\n\n` +
-    `<a href="${link}">Apply Directly</a>`;
+    `🎯 <b>Priority Score:</b> ${priorityScore}/100` +
+    (link ? `\n\n<a href="${link}">Apply Directly</a>` : '');
 
-  try {
-    await axios.post(
-      `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`,
-      {
-        chat_id: CHAT_ID,
-        text: message,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-      },
-      { timeout: 10000 }
-    );
-    console.log(`✅ Sent [Score:${priorityScore}]: [${job.source}] ${job.title} @ ${job.company}`);
-    await sleep(1200);
-  } catch (error) {
-    console.error(`❌ Failed to send Telegram alert (${job.title}):`, error.message);
+  // Retry once on transient failure (network error or Telegram 429)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await axios.post(
+        `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`,
+        {
+          chat_id: CHAT_ID,
+          text: message,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        },
+        { timeout: 10000 }
+      );
+      console.log(`✅ Sent [Score:${priorityScore}]: [${job.source}] ${job.title} @ ${job.company}`);
+      await sleep(1200);
+      return true;
+    } catch (error) {
+      const status = error.response && error.response.status;
+      const canRetry = attempt === 0 && (!status || status === 429 || status >= 500);
+      if (canRetry) {
+        await sleep(1500);
+        continue;
+      }
+      console.error(`❌ Failed to send Telegram alert (${job.title}):`, error.message);
+      return false;
+    }
   }
+  return false;
 }
 
 // Deduplicate and process new job
@@ -301,14 +394,23 @@ async function processNewJob(job) {
 
   // Add priority score to job for tracking
   job.priorityScore = scoreJob(job);
-  seenJobs.push(job.id);
 
-  // Only send alert for decent priority jobs (score >= 30)
+  // Only send alert for decent priority jobs (score >= MIN_PRIORITY_SCORE)
   // This reduces noise and focuses on good opportunities
-  if (job.priorityScore >= 30) {
-    await sendTelegramAlert(job);
-  } else {
+  if (job.priorityScore < MIN_PRIORITY_SCORE) {
     console.log(`ℹ️ Skipped (low priority ${job.priorityScore}): [${job.source}] ${job.title} @ ${job.company}`);
+    seenJobs.push(job.id);
+    return;
+  }
+
+  // Mark as seen only after a successful alert (or dry-run).
+  // If sending fails, the job is retried on the next cycle.
+  const sent = await sendTelegramAlert(job);
+  if (sent) {
+    jobsAlerted++;
+    seenJobs.push(job.id);
+  } else {
+    console.error(`⚠️ Alert not sent, will retry next cycle: [${job.source}] ${job.title}`);
   }
 }
 
@@ -334,10 +436,7 @@ async function fetchStackOverflowJobs() {
 
     for (const feedUrl of feeds) {
       try {
-        const { data } = await axios.get(feedUrl, {
-          headers: HTTP_HEADERS,
-          timeout: 15000,
-        });
+        const { data } = await fetchWithRetry(feedUrl, { timeout: 15000, retries: 2 });
 
         const $ = cheerio.load(data);
         const items = $('item').toArray();
@@ -347,7 +446,17 @@ async function fetchStackOverflowJobs() {
           const link = $(el).find('link').text().trim();
           const companyMatch = $(el).find('author').text().trim();
           const company = companyMatch || 'Company';
-          const location = $(el).find('span.location').text().trim() || 'Remote';
+          const location =
+            $(el).find('span.location').text().trim() ||
+            $(el).find('location').text().trim() ||
+            $(el).find('region').text().trim() ||
+            'Remote';
+          const tags = $(el)
+            .find('category')
+            .toArray()
+            .map((c) => $(c).text().trim())
+            .filter(Boolean)
+            .join(' ');
 
           if (link && title) {
             await processNewJob({
@@ -357,6 +466,7 @@ async function fetchStackOverflowJobs() {
               company,
               location,
               link,
+              tags,
             });
           }
         }
@@ -390,10 +500,7 @@ async function fetchLinkedInJobs() {
         query
       )}&location=Egypt&f_TPR=r3600&start=0`;
 
-      const { data } = await axios.get(url, {
-        headers: HTTP_HEADERS,
-        timeout: 12000,
-      });
+      const { data } = await fetchWithRetry(url, { timeout: 12000, retries: 2 });
 
       const $ = cheerio.load(data);
       const cards = $('li').toArray();
@@ -416,7 +523,7 @@ async function fetchLinkedInJobs() {
           });
         }
       }
-      await sleep(1000);
+      await sleep(1500 + Math.random() * 1000);
     } catch (err) {
       console.error(`⚠️ Temporary LinkedIn error (${query}):`, err.message);
     }
@@ -437,10 +544,7 @@ async function fetchWuzzufJobs() {
 
   for (const url of wuzzufUrls) {
     try {
-      const { data } = await axios.get(url, {
-        headers: HTTP_HEADERS,
-        timeout: 12000,
-      });
+      const { data } = await fetchWithRetry(url, { timeout: 12000, retries: 2 });
 
       const $ = cheerio.load(data);
       const jobCards = $('div.css-1gatmva').toArray();
@@ -482,12 +586,10 @@ async function fetchWuzzufJobs() {
 async function fetchRemoteOKJobs() {
   console.log('🔍 Checking RemoteOK API...');
   try {
-    const { data } = await axios.get('https://remoteok.com/api', {
-      headers: {
-        ...HTTP_HEADERS,
-        Accept: 'application/json',
-      },
+    const { data } = await fetchWithRetry('https://remoteok.com/api', {
       timeout: 15000,
+      retries: 1,
+      extraHeaders: { Accept: 'application/json' },
     });
 
     if (!Array.isArray(data)) return;
@@ -519,9 +621,9 @@ async function fetchRemoteOKJobs() {
 async function fetchArbeitnowJobs() {
   console.log('🔍 Checking Arbeitnow API...');
   try {
-    const { data } = await axios.get('https://www.arbeitnow.com/api/job-board-api', {
-      headers: HTTP_HEADERS,
+    const { data } = await fetchWithRetry('https://www.arbeitnow.com/api/job-board-api', {
       timeout: 15000,
+      retries: 1,
     });
 
     if (!data || !Array.isArray(data.data)) return;
@@ -546,6 +648,46 @@ async function fetchArbeitnowJobs() {
   }
 }
 
+// Persist seen_jobs.json atomically (write to .tmp then rename) so a crash
+// never corrupts the dedup file or loses newly-seen job IDs.
+// Keep the newest IDs when the list is too long, so recent jobs are never
+// forgotten and re-alerted.
+function trimSeenJobs(list, max = MAX_SEEN_ITEMS) {
+  const unique = [...new Set(list)];
+  return unique.length > max ? unique.slice(-max) : unique;
+}
+
+function saveSeenJobs() {
+  seenJobs = trimSeenJobs(seenJobs);
+  const tmp = `${SEEN_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(seenJobs, null, 2), 'utf-8');
+  fs.renameSync(tmp, SEEN_FILE);
+}
+
+// Run a single source with full isolation: one source failing must never
+// stop the others. Saves seen_jobs after every source so progress is durable.
+async function runSource(name, fn) {
+  const before = new Set(seenJobs);
+  try {
+    await fn();
+  } catch (err) {
+    console.error(`⚠️ [${name}] source failed:`, err.message);
+  }
+  await saveSeenJobs();
+  const added = seenJobs.filter((id) => !before.has(id)).length;
+  console.log(`   [${name}] +${added} new seen jobs (running total ${seenJobs.length})`);
+}
+
+// Pure helpers exported for unit testing (index.test.js)
+export {
+  scoreJob,
+  meetsSalaryRequirement,
+  isMatchingJob,
+  parseSalaryToMonthlyUSD,
+  escapeHtml,
+  trimSeenJobs,
+};
+
 // ==========================================
 // Main Execution
 // ==========================================
@@ -553,18 +695,32 @@ async function main() {
   console.log('🚀 Starting job search cycle...');
 
   // Order matters: fastest/most reliable first
-  await fetchRemoteOKJobs();
-  await fetchArbeitnowJobs();
-  await fetchStackOverflowJobs();
-  await fetchLinkedInJobs();
-  await fetchWuzzufJobs();
+  const sources = [
+    ['RemoteOK API', fetchRemoteOKJobs],
+    ['Arbeitnow API', fetchArbeitnowJobs],
+    ['StackOverflow RSS', fetchStackOverflowJobs],
+    ['LinkedIn (Egypt)', fetchLinkedInJobs],
+    ['Wuzzuf (Egypt)', fetchWuzzufJobs],
+  ];
 
-  if (seenJobs.length > MAX_SEEN_ITEMS) {
-    seenJobs = seenJobs.slice(-MAX_SEEN_ITEMS);
+  for (const [name, fn] of sources) {
+    await runSource(name, fn);
   }
 
-  fs.writeFileSync(SEEN_FILE, JSON.stringify(seenJobs, null, 2), 'utf-8');
-  console.log(`🏁 Search completed. Total saved records: ${seenJobs.length} jobs.`);
+  console.log(
+    `🏁 Search completed. Alerts sent this cycle: ${jobsAlerted}. Total seen records: ${seenJobs.length}.`
+  );
 }
 
-main();
+// Only run the scraper when executed directly (node index.js), not when imported by tests
+const isMain = Boolean(process.argv[1] && process.argv[1].toLowerCase().endsWith('index.js'));
+if (isMain && process.env.NODE_ENV !== 'test') {
+  main().catch((err) => {
+    console.error('💥 Unhandled error in job search cycle:', err.message);
+    try {
+      saveSeenJobs();
+    } catch (saveErr) {
+      console.error('⚠️ Could not save seen_jobs.json after error:', saveErr.message);
+    }
+  });
+}
