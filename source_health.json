@@ -2,47 +2,47 @@
   "sources": {
     "RemoteOK API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:06.213Z",
+      "lastOk": "2026-12-30T23:34:36.007Z",
       "lastFound": 39
     },
     "Arbeitnow API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:07.025Z",
+      "lastOk": "2026-12-30T23:34:36.184Z",
       "lastFound": 40
     },
     "Remotive API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:09.098Z",
+      "lastOk": "2026-12-30T23:34:36.285Z",
       "lastFound": 10
     },
     "Jobicy API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:09.571Z",
+      "lastOk": "2026-12-30T23:34:37.039Z",
       "lastFound": 50
     },
     "Himalayas API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:09.794Z",
+      "lastOk": "2026-12-30T23:34:37.141Z",
       "lastFound": 20
     },
     "StackOverflow RSS": {
-      "failures": 1,
+      "failures": 2,
       "lastOk": null,
       "lastFound": 0,
       "lastError": "Request failed with status code 403",
-      "lastFailure": "2026-12-30T19:59:36.134Z"
+      "lastFailure": "2026-12-30T23:34:57.801Z"
     },
     "LinkedIn (Egypt)": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:53.668Z",
-      "lastFound": 3
+      "lastOk": "2026-12-30T23:35:13.806Z",
+      "lastFound": 1
     },
     "Wuzzuf (Egypt)": {
-      "failures": 1,
+      "failures": 2,
       "lastOk": null,
       "lastFound": 0,
       "lastError": "Request failed with status code 403",
-      "lastFailure": "2026-12-30T20:00:16.356Z"
+      "lastFailure": "2026-12-30T23:35:30.001Z"
     }
   },
   "allEmptyCycles": 0
