@@ -81,11 +81,18 @@ test('containsWord matches whole words only', (t) => {
 });
 
 test('meetsSalaryRequirement passes explicit salary above minimum', (t) => {
-  assert.ok(meetsSalaryRequirement({ salary: '$2000', company: 'X' }), '$2000 >= 1500 should pass');
+  assert.ok(meetsSalaryRequirement({ salary: '$600 monthly', company: 'X' }), '$600 >= 600 should pass');
+  assert.ok(meetsSalaryRequirement({ salary: '$2000', company: 'X' }), '$2000 >= 600 should pass');
   assert.ok(
-    !meetsSalaryRequirement({ salary: '$1000', company: 'X' }),
-    '$1000 < 1500 should fail'
+    !meetsSalaryRequirement({ salary: '$500 monthly', company: 'X' }),
+    '$500 < 600 should fail'
   );
+});
+
+test('meetsSalaryRequirement uses annual USD equivalent ($7,200/year)', (t) => {
+  assert.ok(meetsSalaryRequirement({ salary: '$7200 per year' }), '7200/year = 600/month should pass');
+  assert.ok(!meetsSalaryRequirement({ salary: '$6000 per year' }), '6000/year = 500/month should fail');
+  assert.ok(meetsSalaryRequirement({ salary: '$84000 per year' }), '84000/year = 7000/month should pass');
 });
 
 test('meetsSalaryRequirement does not reject jobs with no stated salary', (t) => {
@@ -98,9 +105,16 @@ test('meetsSalaryRequirement passes high-salary companies even without salary', 
   assert.ok(meetsSalaryRequirement({ company: 'Amazon' }), 'amazon should pass');
 });
 
+test('meetsSalaryRequirement uses EGP minimum (15,000/month)', (t) => {
+  assert.ok(meetsSalaryRequirement({ salary: '15000 EGP monthly' }), '15000 EGP/month should pass');
+  assert.ok(!meetsSalaryRequirement({ salary: '12000 EGP monthly' }), '12000 EGP/month should fail');
+  assert.ok(meetsSalaryRequirement({ salary: '180000 EGP per year' }), '180000 EGP/year should pass');
+  assert.ok(!meetsSalaryRequirement({ salary: '150000 EGP per year' }), '150000 EGP/year should fail');
+});
+
 test('meetsSalaryRequirement checks salary from description too', (t) => {
   assert.ok(meetsSalaryRequirement({ description: 'Salary: $2500 per month' }));
-  assert.ok(!meetsSalaryRequirement({ description: 'Salary: $800 per month' }));
+  assert.ok(!meetsSalaryRequirement({ description: 'Salary: $400 per month' }));
 });
 
 test('meetsSalaryRequirement ignores random numbers in description', (t) => {

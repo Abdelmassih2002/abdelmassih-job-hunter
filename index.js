@@ -172,10 +172,12 @@ try {
 // ==========================================
 // SALARY FILTERING -help you get good salary
 // ==========================================
-// Minimum salary in USD per month to accept a job
-// Set to 0 if you're flexible (recommended for juniors starting)
-// Override via MIN_MONTHLY_SALARY_USD env var
-const MIN_MONTHLY_SALARY_USD = parseEnvNumber('MIN_MONTHLY_SALARY_USD', 1500);
+// Minimum salary per month to accept a job (default: 600 USD or 15,000 EGP)
+// Annual equivalents: 7,200 USD/year and 180,000 EGP/year.
+// Set to 0 to disable the filter for that currency.
+// Override via MIN_MONTHLY_SALARY_USD / MIN_MONTHLY_SALARY_EGP env vars
+const MIN_MONTHLY_SALARY_USD = parseEnvNumber('MIN_MONTHLY_SALARY_USD', 600);
+const MIN_MONTHLY_SALARY_EGP = parseEnvNumber('MIN_MONTHLY_SALARY_EGP', 15000);
 
 // Minimum priority score needed to send a Telegram alert
 const MIN_PRIORITY_SCORE = parseEnvNumber('MIN_PRIORITY_SCORE', 30);
@@ -183,10 +185,10 @@ const MIN_PRIORITY_SCORE = parseEnvNumber('MIN_PRIORITY_SCORE', 30);
 // Approximate EGP per USD for salary text given in Egyptian pounds
 const EGP_PER_USD = 50;
 
-// Convert salary string to monthly USD (rough estimation)
-// Understands monthly / annual / hourly periods, ranges, "k" suffixes and EGP.
-// Returns null if no number can be parsed.
-function parseSalaryToMonthlyUSD(salaryText) {
+// Parse a salary string into its monthly amount in the original currency.
+// Understands monthly / annual / hourly periods, ranges and "k" suffixes.
+// Returns { monthly, currency } where currency is 'EGP' or 'USD', or null.
+function parseSalary(salaryText) {
   if (!salaryText) return null;
 
   const text = String(salaryText).toLowerCase();
@@ -215,12 +217,16 @@ function parseSalaryToMonthlyUSD(salaryText) {
     amount /= 12;
   }
 
-  // Currency conversion
-  if (/\begp\b|£/.test(text)) {
-    amount /= EGP_PER_USD;
-  }
+  const currency = /\begp\b|£/.test(text) ? 'EGP' : 'USD';
+  return { monthly: amount, currency };
+}
 
-  return amount;
+// Convert salary string to monthly USD (rough estimation, EGP at 50 EGP/USD).
+// Returns null if no number can be parsed.
+function parseSalaryToMonthlyUSD(salaryText) {
+  const parsed = parseSalary(salaryText);
+  if (!parsed) return null;
+  return parsed.currency === 'EGP' ? parsed.monthly / EGP_PER_USD : parsed.monthly;
 }
 
 // Find a salary mention that has an explicit label (e.g. "Salary: $2500 per month").
@@ -239,10 +245,12 @@ function extractSalaryFromText(text) {
   return value;
 }
 
-// Check if job meets minimum salary requirement
+// Check if job meets minimum salary requirement.
+// USD salaries are compared with MIN_MONTHLY_SALARY_USD (600).
+// EGP salaries are compared with MIN_MONTHLY_SALARY_EGP (15,000).
 function meetsSalaryRequirement(job) {
   // If no minimum set, everyone passes
-  if (MIN_MONTHLY_SALARY_USD === 0) return true;
+  if (MIN_MONTHLY_SALARY_USD === 0 && MIN_MONTHLY_SALARY_EGP === 0) return true;
 
   // Check structured salary and a labeled salary line in the description.
   // Never scan raw description numbers (years, team size) as salary.
@@ -253,14 +261,15 @@ function meetsSalaryRequirement(job) {
 
   let foundExplicitSalary = false;
   for (const field of salaryFields) {
-    const parsed = parseSalaryToMonthlyUSD(field || '');
-    if (parsed !== null) {
-      foundExplicitSalary = true;
-      // An explicit salary that meets the minimum → pass
-      if (parsed >= MIN_MONTHLY_SALARY_USD) {
-        return true;
-      }
-    }
+    const parsed = parseSalary(field || '');
+    if (!parsed) continue;
+    foundExplicitSalary = true;
+    const min =
+      parsed.currency === 'EGP' ? MIN_MONTHLY_SALARY_EGP : MIN_MONTHLY_SALARY_USD;
+    // A disabled threshold for this currency → pass
+    if (min === 0) return true;
+    // An explicit salary that meets the minimum → pass
+    if (parsed.monthly >= min) return true;
   }
 
   // If the job states an explicit salary but it's below the minimum → reject
@@ -580,7 +589,9 @@ async function processNewJob(job) {
   // Salary filter: only reject when the job states a salary below your minimum.
   // Most postings don't state one, so we let those through (the priority score ranks them).
   if (!meetsSalaryRequirement(job)) {
-    console.log(`💰 Skipped (salary below ${MIN_MONTHLY_SALARY_USD}$): [${job.source}] ${job.title}`);
+    console.log(
+      `💰 Skipped (salary below minimum: ${MIN_MONTHLY_SALARY_USD}$/month or ${MIN_MONTHLY_SALARY_EGP} EGP/month): [${job.source}] ${job.title}`
+    );
     markSeen();
     return;
   }

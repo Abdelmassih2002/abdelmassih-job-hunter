@@ -38,6 +38,14 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Optional settings: add them as Repository variables.
+          # Empty values fall back to the defaults inside index.js.
+          MIN_MONTHLY_SALARY_USD: ${{ vars.MIN_MONTHLY_SALARY_USD }}
+          MIN_MONTHLY_SALARY_EGP: ${{ vars.MIN_MONTHLY_SALARY_EGP }}
+          MIN_PRIORITY_SCORE: ${{ vars.MIN_PRIORITY_SCORE }}
+          SOURCE_FAILURE_THRESHOLD: ${{ vars.SOURCE_FAILURE_THRESHOLD }}
+          INCLUDE_KEYWORDS: ${{ vars.INCLUDE_KEYWORDS }}
+          EXCLUDE_KEYWORDS: ${{ vars.EXCLUDE_KEYWORDS }}
         run: npm start
 
       - name: Commit and Push Updated State

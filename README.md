@@ -21,7 +21,7 @@ LinkedIn and Wuzzuf are blocked sometimes. The scraper skips them and continues 
 
 1. **Keywords:** `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` checked on title + tags, whole words only.
 2. **Eligibility:** skip on-site roles, relocation, and jobs that require work authorization in the US/EU/UK/Canada, or that are limited to those countries. Egypt and worldwide remote jobs pass.
-3. **Salary:** reject only when the job states a salary below `MIN_MONTHLY_SALARY_USD`.
+3. **Salary:** reject only when the job states a salary below the minimum (`MIN_MONTHLY_SALARY_USD` = 600 USD/month or `MIN_MONTHLY_SALARY_EGP` = 15,000 EGP/month).
 4. **Dedup:** by job ID and by normalized company + title (same job from two sources sends one alert).
 5. **Priority score:** send the alert only when the score is at least `MIN_PRIORITY_SCORE`.
 
@@ -55,7 +55,8 @@ npm test
 
 ## Optional environment overrides
 
-- `MIN_MONTHLY_SALARY_USD` — minimum monthly salary in USD (default `1500`; `0` disables the filter)
+- `MIN_MONTHLY_SALARY_USD` — minimum monthly salary in USD (default `600`; yearly equals `7200`; `0` disables the filter for USD)
+- `MIN_MONTHLY_SALARY_EGP` — minimum monthly salary in EGP (default `15000`; yearly equals `180000`; `0` disables the filter for EGP)
 - `MIN_PRIORITY_SCORE` — minimum priority score needed to send an alert (default `30`, range 0–100)
 - `SOURCE_FAILURE_THRESHOLD` — failed cycles before a source health warning (default `3`)
 - `INCLUDE_KEYWORDS` / `EXCLUDE_KEYWORDS` — comma-separated keyword lists that replace the defaults in `index.js`
