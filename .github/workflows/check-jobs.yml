@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:
+    inputs:
+      test_telegram:
+        description: 'Send a test Telegram message only (do not run the job scraper)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -34,7 +40,15 @@ jobs:
       - name: Run Unit Tests
         run: npm test
 
+      - name: Send Test Telegram Message
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_telegram == true }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: npm run test-telegram
+
       - name: Run Job Scraper
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.test_telegram == true) }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -49,6 +63,7 @@ jobs:
         run: npm start
 
       - name: Commit and Push Updated State
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.test_telegram == true) }}
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"

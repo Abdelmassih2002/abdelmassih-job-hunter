@@ -59,6 +59,14 @@ Send one test message to Telegram (uses the same sender as job alerts, does not 
 npm run test-telegram
 ```
 
+To send that test message from GitHub Actions (uses the repo secrets, does not run the job scraper and does not change state files):
+
+1. Open the repo → **Actions** → **Abdelmassih Auto Job Hunter**.
+2. Click **Run workflow**.
+3. Tick **Send a test Telegram message only (do not run the job scraper)** and run it.
+
+The run fails if the message cannot be sent, so a green run means the secrets work.
+
 ## Optional environment overrides
 
 - `MIN_MONTHLY_SALARY_USD` — minimum monthly salary in USD (default `600`; yearly equals `7200`; `0` disables the filter for USD)
