@@ -2,47 +2,59 @@
   "sources": {
     "RemoteOK API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:06.213Z",
+      "lastOk": "2026-12-31T01:50:03.397Z",
       "lastFound": 39
     },
     "Arbeitnow API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:07.025Z",
+      "lastOk": "2026-12-31T01:50:03.615Z",
       "lastFound": 40
     },
     "Remotive API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:09.098Z",
+      "lastOk": "2026-12-31T01:50:03.738Z",
       "lastFound": 10
     },
     "Jobicy API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:09.571Z",
+      "lastOk": "2026-12-31T01:50:03.931Z",
       "lastFound": 50
     },
     "Himalayas API": {
       "failures": 0,
-      "lastOk": "2026-12-30T19:59:09.794Z",
+      "lastOk": "2026-12-31T01:50:04.088Z",
       "lastFound": 20
     },
     "StackOverflow RSS": {
-      "failures": 1,
+      "failures": 2,
       "lastOk": null,
       "lastFound": 0,
       "lastError": "Request failed with status code 403",
-      "lastFailure": "2026-12-30T19:59:36.134Z"
+      "lastFailure": "2026-12-30T23:34:57.801Z"
     },
     "LinkedIn (Egypt)": {
-      "failures": 0,
-      "lastOk": "2026-12-30T19:59:53.668Z",
-      "lastFound": 3
+      "failures": 1,
+      "lastOk": "2026-12-30T23:35:13.806Z",
+      "lastFound": 0,
+      "lastError": "Request failed with status code 429",
+      "lastFailure": "2026-12-31T01:50:28.692Z"
     },
     "Wuzzuf (Egypt)": {
-      "failures": 1,
+      "failures": 2,
       "lastOk": null,
       "lastFound": 0,
       "lastError": "Request failed with status code 403",
-      "lastFailure": "2026-12-30T20:00:16.356Z"
+      "lastFailure": "2026-12-30T23:35:30.001Z"
+    },
+    "WeWorkRemotely RSS": {
+      "failures": 0,
+      "lastOk": "2026-12-31T01:50:04.271Z",
+      "lastFound": 25
+    },
+    "Working Nomads API": {
+      "failures": 0,
+      "lastOk": "2026-12-31T01:50:29.090Z",
+      "lastFound": 35
     }
   },
   "allEmptyCycles": 0
