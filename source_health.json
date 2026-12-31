@@ -2,27 +2,27 @@
   "sources": {
     "RemoteOK API": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:15:38.312Z",
+      "lastOk": "2026-12-31T16:38:27.366Z",
       "lastFound": 39
     },
     "Arbeitnow API": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:15:40.216Z",
+      "lastOk": "2026-12-31T16:38:27.531Z",
       "lastFound": 40
     },
     "Remotive API": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:15:40.318Z",
+      "lastOk": "2026-12-31T16:38:27.614Z",
       "lastFound": 9
     },
     "Jobicy API": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:15:40.585Z",
+      "lastOk": "2026-12-31T16:38:27.673Z",
       "lastFound": 50
     },
     "Himalayas API": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:15:40.681Z",
+      "lastOk": "2026-12-31T16:38:27.731Z",
       "lastFound": 20
     },
     "StackOverflow RSS": {
@@ -34,8 +34,8 @@
     },
     "LinkedIn (Egypt)": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:16:05.927Z",
-      "lastFound": 1
+      "lastOk": "2026-12-31T16:38:54.997Z",
+      "lastFound": 9
     },
     "Wuzzuf (Egypt)": {
       "failures": 2,
@@ -46,12 +46,12 @@
     },
     "WeWorkRemotely RSS": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:15:40.827Z",
+      "lastOk": "2026-12-31T16:38:27.863Z",
       "lastFound": 25
     },
     "Working Nomads API": {
       "failures": 0,
-      "lastOk": "2026-12-31T10:16:06.449Z",
+      "lastOk": "2026-12-31T16:38:55.072Z",
       "lastFound": 35
     }
   },
