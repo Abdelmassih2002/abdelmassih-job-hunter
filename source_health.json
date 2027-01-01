@@ -2,27 +2,27 @@
   "sources": {
     "RemoteOK API": {
       "failures": 0,
-      "lastOk": "2027-01-01T11:02:02.765Z",
+      "lastOk": "2027-01-01T18:51:47.058Z",
       "lastFound": 39
     },
     "Arbeitnow API": {
       "failures": 0,
-      "lastOk": "2027-01-01T11:02:04.491Z",
+      "lastOk": "2027-01-01T18:51:47.235Z",
       "lastFound": 40
     },
     "Remotive API": {
       "failures": 0,
-      "lastOk": "2027-01-01T11:02:04.589Z",
+      "lastOk": "2027-01-01T18:51:47.360Z",
       "lastFound": 9
     },
     "Jobicy API": {
       "failures": 0,
-      "lastOk": "2027-01-01T11:02:04.766Z",
+      "lastOk": "2027-01-01T18:51:47.519Z",
       "lastFound": 50
     },
     "Himalayas API": {
       "failures": 0,
-      "lastOk": "2027-01-01T11:02:04.842Z",
+      "lastOk": "2027-01-01T18:51:47.675Z",
       "lastFound": 20
     },
     "StackOverflow RSS": {
@@ -33,11 +33,9 @@
       "lastFailure": "2026-12-30T23:34:57.801Z"
     },
     "LinkedIn (Egypt)": {
-      "failures": 3,
-      "lastOk": "2026-12-31T16:38:54.997Z",
-      "lastFound": 0,
-      "lastError": "Request failed with status code 429",
-      "lastFailure": "2027-01-01T11:02:31.993Z"
+      "failures": 0,
+      "lastOk": "2027-01-01T18:52:09.065Z",
+      "lastFound": 1
     },
     "Wuzzuf (Egypt)": {
       "failures": 2,
@@ -48,12 +46,12 @@
     },
     "WeWorkRemotely RSS": {
       "failures": 0,
-      "lastOk": "2027-01-01T11:02:07.676Z",
+      "lastOk": "2027-01-01T18:51:49.636Z",
       "lastFound": 25
     },
     "Working Nomads API": {
       "failures": 0,
-      "lastOk": "2027-01-01T11:02:32.124Z",
+      "lastOk": "2027-01-01T18:52:09.655Z",
       "lastFound": 35
     }
   },
